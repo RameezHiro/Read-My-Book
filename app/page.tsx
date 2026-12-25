@@ -9,6 +9,7 @@ import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
 import { DEFAULT_PREFS } from '@/lib/types';
 import { APP_NAME } from '@/lib/brand';
+import Icon from '@/components/icons';
 
 type View = 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
 interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; }
@@ -19,10 +20,10 @@ const fmtTime = (s: number) => { s = Math.round(Math.max(0, s)); return `${Math.
 const DUR_HINT = 900;
 
 const ACH = [
-  { id: 'first', icon: '📖', name: 'First Page', rule: 'Play your first sentence', max: 1, prog: (s: Stats) => Math.min(s.totalSentences, 1) },
-  { id: 'bookworm', icon: '♛', name: 'Bookworm', rule: '60 total minutes listened', max: 60, prog: (s: Stats) => Math.min(Math.floor(s.totalMinutes), 60) },
-  { id: 'finisher', icon: '🎓', name: 'Finisher', rule: 'Finish a book', max: 1, prog: (s: Stats) => (s.finished ? 1 : 0) },
-  { id: 'memory', icon: '🧠', name: 'Good Memory', rule: '10 recall answers correct', max: 10, prog: (s: Stats) => Math.min(s.recallCorrect, 10) },
+  { id: 'first', icon: 'book' as const, name: 'First Page', rule: 'Play your first sentence', max: 1, prog: (s: Stats) => Math.min(s.totalSentences, 1) },
+  { id: 'bookworm', icon: 'trophy' as const, name: 'Bookworm', rule: '60 total minutes listened', max: 60, prog: (s: Stats) => Math.min(Math.floor(s.totalMinutes), 60) },
+  { id: 'finisher', icon: 'cap' as const, name: 'Finisher', rule: 'Finish a book', max: 1, prog: (s: Stats) => (s.finished ? 1 : 0) },
+  { id: 'memory', icon: 'star' as const, name: 'Good Memory', rule: '10 recall answers correct', max: 10, prog: (s: Stats) => Math.min(s.recallCorrect, 10) },
 ];
 function longestStreak(days: Record<string, number>) {
   let best = 0, cur = 0, prev: Date | null = null;
@@ -333,29 +334,29 @@ export default function Page() {
     <div className="app">
       <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Primary">
         <div className="side-head">
-          <div className="brand"><span className="brand-mark" aria-hidden="true">❦</span><span>{APP_NAME}</span></div>
-          <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}>✕</button>
+          <div className="brand"><span className="brand-mark" aria-hidden="true"><Icon name="book" size={22} /></span><span>{APP_NAME}</span></div>
+          <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}><Icon name="close" size={16} /></button>
         </div>
         <nav>
-          {([['home', '⌂ Home'], ['library', `▤ My Library`], ['achievements', '♛ Achievements'], ['rewards', '🎁 Rewards'], ['settings', '⚙ Settings']] as [View, string][]).map(([v, label]) => (
-            <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} onClick={() => show(v)}>{label}{v === 'library' && <span className="count">{books.length}</span>}</button>
+          {([['home', 'home', 'Home'], ['library', 'book', 'My Library'], ['achievements', 'trophy', 'Achievements'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
+            <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} onClick={() => show(v)}><Icon name={icon} size={18} /> {label}{v === 'library' && <span className="count">{books.length}</span>}</button>
           ))}
         </nav>
-        <div className="side-art" aria-hidden="true"><div className="pagoda">⛩</div><p>“In every story, she found a little piece of herself.”</p></div>
+        <div className="side-art" aria-hidden="true"><div className="pagoda"><Icon name="landmark" size={34} /></div><p>“In every story, she found a little piece of herself.”</p></div>
         <div className="privacy-note">Your file stays on this device. Sentences you listen to are sent to Sarvam to create audio. Scanned pages you open are sent to Sarvam to read the text.</div>
       </aside>
 
       <main>
         <header className="topbar">
-          <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
-          <div className="brand mobile-brand"><span aria-hidden="true">❦</span> {APP_NAME}</div>
+          <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
+          <div className="brand mobile-brand"><span aria-hidden="true"><Icon name="book" size={20} /></span> {APP_NAME}</div>
           <div className="top-actions">
-            <span className="xp" title="Experience points">✦ {stats.xp} XP</span>
+            <span className="xp" title="Experience points"><Icon name="sparkle" size={12} /> {stats.xp} XP</span>
             {supabaseConfigured() && !userEmail
               ? <button className="btn secondary small" onClick={googleSignIn}>Continue with Google</button>
               : <span className="muted">{userEmail || 'Guest'}</span>}
-            <button className="icon-btn" aria-label="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}>🔔</button>
-            <span className="avatar" aria-hidden="true">{(prefs.name || 'R').trim().charAt(0).toUpperCase()}</span>
+            <button className="icon-btn" aria-label="Notifications" title="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}><Icon name="bell" size={19} /></button>
+            <button className="avatar" aria-label="Profile and settings" title={`${prefs.name} — profile & settings`} onClick={() => show('settings')}>{(prefs.name || 'R').trim().charAt(0).toUpperCase()}</button>
           </div>
         </header>
         <input ref={fileRef} type="file" accept=".txt,.pdf,.epub,.docx,.jpg,.jpeg,.png" hidden onChange={e => { void handleFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -366,8 +367,8 @@ export default function Page() {
               <h1>Upload. Listen.<br />Fall in Love with <em>Books</em> Again.</h1>
               <p><em>Turn your books into captivating audio experiences, with your favourite character voice!</em></p>
               <div className="hero-cta">
-                <button className="btn primary" onClick={() => fileRef.current?.click()}>☁ Upload a Book <span aria-hidden="true">→</span></button>
-                <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}>▶ Try a sample chapter</button>
+                <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" size={18} /> Upload a Book <span aria-hidden="true">→</span></button>
+                <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try a sample chapter</button>
               </div>
               <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
             </div>
@@ -382,34 +383,34 @@ export default function Page() {
                 <path d="M58 250c6-46 24-74 52-74s46 28 52 74z" fill="#403a66" />
                 <path d="M92 176l18 26 18-26" stroke="#f9dde0" strokeWidth="5" fill="none" />
               </svg>
-              <div className="hero-branch">🌸</div>
+              <div className="hero-branch"><Icon name="flower" size={30} /></div>
             </div>
           </div>
 
           {continueBook && <div className="continue-card">
             <div><div className="eyebrow">Continue reading</div><strong>{continueBook.title}</strong><span>{continueBook.chapters[continueBook.pos?.chapter || 0]?.title}</span></div>
-            <button className="btn primary" onClick={() => openBook(continueBook)}>▶ Resume</button>
+            <button className="btn primary" onClick={() => openBook(continueBook)}><Icon name="play" size={15} /> Resume</button>
           </div>}
 
           <div className="grid-2">
             <div className="card">
-              <h2><span className="spark">✦</span> Start Reading</h2>
+              <h2><span className="spark"><Icon name="sparkle" size={18} /></span> Start Reading</h2>
               <div className="dropzone" tabIndex={0} aria-label="Upload a book file" onKeyDown={goPage}
                 onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add('drag'); }}
                 onDragLeave={e => e.currentTarget.classList.remove('drag')}
                 onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('drag'); void handleFile(e.dataTransfer.files?.[0]); }}>
-                <div className="dz-icon" aria-hidden="true">☁⬆</div>
+                <div className="dz-icon" aria-hidden="true"><Icon name="upload" size={36} /></div>
                 <p>Drag &amp; drop your book here<br />or <span className="link" role="button" tabIndex={0} onClick={() => fileRef.current?.click()} onKeyDown={e => { if (e.key === 'Enter') fileRef.current?.click(); }}>choose a file</span></p>
                 <p className="muted">Supported formats: PDF, EPUB, TXT, DOCX and JPG</p>
               </div>
               {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span></div>}
               <p className="fine">Only upload material you have the right to use. Max 25 MB (images 10 MB). Legacy .doc is not supported.</p>
               {uploadError && <div className="error" role="alert">{uploadError}</div>}
-              <h3 className="subhead">♫ Choose Your Voice</h3>
+              <h3 className="subhead"><Icon name="music" size={16} /> Choose Your Voice</h3>
               <div className="voice-cards">
                 {VOICES.slice(0, 4).map(v => (
                   <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'}`} onClick={() => previewVoice(v.id)}>
-                    <span className={`voice-face ${v.cls}`} aria-hidden="true">{unlocked(v.id) ? v.face : '🔒'}</span>
+                    <span className={`voice-face ${v.cls}`} aria-hidden="true">{unlocked(v.id) ? <Icon name={v.face as 'flower'} size={24} /> : <Icon name="lock" size={20} />}</span>
                     <span><strong>{v.name}</strong><small>{v.desc}{unlocked(v.id) ? '' : ` · ${unlockLabel(v.id)}`}</small></span>
                     {prefs.voice === v.id && <span className="vcheck">✓</span>}
                   </button>
@@ -418,7 +419,7 @@ export default function Page() {
             </div>
 
             <div className="card reader-preview">
-              <div className="rp-head"><strong className="crimson">▤ Reading…</strong><span>Sample · Chapter 1</span></div>
+              <div className="rp-head"><strong className="crimson"><Icon name="book" size={16} /> Reading…</strong><span>Sample · Chapter 1</span></div>
               <div className="sample-text">
                 {sample.chapters[0].sentences.map((s, i) => (
                   <span key={s.id} className={`sent ${current?.id === 'sample' && chapterIdx === 0 && sentIdx === i ? 'current' : ''}`}
@@ -426,39 +427,39 @@ export default function Page() {
                 ))}
               </div>
               <div className="mini-player">
-                <button className="round" aria-label="Previous sentence" onClick={() => current && void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1))}>↺</button>
-                <button className="round play" aria-label={playing ? 'Pause' : 'Play sample'} onClick={togglePlay}>{playing ? '❚❚' : '▶'}</button>
-                <button className="round" aria-label="Next sentence" onClick={() => current && void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1))}>↻</button>
+                <button className="round" aria-label="Previous sentence" onClick={() => current && void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1))}><Icon name="rotateBack" size={18} /></button>
+                <button className="round play" aria-label={playing ? 'Pause' : 'Play sample'} onClick={togglePlay}>{playing ? <Icon name="pause" size={18} /> : <Icon name="play" size={18} />}</button>
+                <button className="round" aria-label="Next sentence" onClick={() => current && void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1))}><Icon name="rotateFwd" size={18} /></button>
                 <div className="track"><span style={{ width: `${sentences.length ? (sentIdx + 1) / sentences.length * 100 : 0}%` }} /></div>
                 <span className="time">{sentences.length ? `${sentIdx + 1} / ${sentences.length}` : '0:00 / 0:00'}</span>
                 <button className="btn small secondary" onClick={() => openBook(sample)}>Open reader →</button>
               </div>
-              <div className="cat" aria-hidden="true">🐈‍⬛ on a stack of books</div>
+              <div className="cat" aria-hidden="true">— on a stack of books</div>
             </div>
           </div>
 
           <div className="grid-4">
             <div className="card stat">
-              <h3>🔥 Reading Streak</h3>
+              <h3><Icon name="flame" size={18} /> Reading Streak</h3>
               <div className="stat-big"><span>{streak} {streak === 1 ? 'Day' : 'Days'}</span>
                 <span className="bars" aria-hidden="true">{[...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const m = stats.days[fmtDate(d)] || 0; const mx = Math.max(5, ...Object.values(stats.days)); return <i key={i} className={i === 6 ? 'today' : ''} style={{ height: `${Math.max(6, m / mx * 44)}px` }} />; })}</span></div>
               <p className="muted">{streak ? 'Keep going!' : 'Listen for 5 minutes to start a streak.'}</p>
               <p className="muted">Today: {Math.floor(stats.days[today()] || 0)} of {prefs.dailyGoalMin} min goal · {Math.floor(stats.totalMinutes)} total minutes</p>
             </div>
             <div className="card stat">
-              <h3>♛ Your Achievements <button className="linklike" onClick={() => show('achievements')}>View All →</button></h3>
-              <div className="badges">{ACH.map(a => <div key={a.id} className={`hex ${a.prog(stats) >= a.max ? '' : 'locked'}`} title={`${a.name} — ${a.rule}`}>{a.icon}</div>)}</div>
+              <h3><Icon name="trophy" size={18} /> Your Achievements <button className="linklike" onClick={() => show('achievements')}>View All →</button></h3>
+              <div className="badges">{ACH.map(a => <div key={a.id} className={`hex ${a.prog(stats) >= a.max ? '' : 'locked'}`} title={`${a.name} — ${a.rule}`}><Icon name={a.icon} size={22} /></div>)}</div>
             </div>
             <div className="card stat">
-              <h3>✦ Unlock More Characters</h3>
+              <h3><Icon name="sparkle" size={18} /> Unlock More Characters</h3>
               <p className="muted">Read more to unlock new voices!</p>
-              <div className="unlock-row">{VOICES.map(v => <span key={v.id} className={`unlock-face ${unlocked(v.id) ? 'open' : 'locked'} ${v.cls}`} title={`${v.short} — ${unlocked(v.id) ? 'unlocked' : unlockLabel(v.id)}`}>{unlocked(v.id) ? v.face : '🔒'}</span>)}</div>
+              <div className="unlock-row">{VOICES.map(v => <span key={v.id} className={`unlock-face ${unlocked(v.id) ? 'open' : 'locked'} ${v.cls}`} title={`${v.short} — ${unlocked(v.id) ? 'unlocked' : unlockLabel(v.id)}`}>{unlocked(v.id) ? <Icon name={v.face as 'flower'} size={24} /> : <Icon name="lock" size={20} />}</span>)}</div>
               <p className="muted">{nextVoice ? `Next: ${nextVoice.short} — ${unlockLabel(nextVoice.id)}` : 'All characters unlocked. Nice work!'}</p>
             </div>
             <div className="card rewards-card">
               <h3>Collect Rewards</h3>
               <p className="muted">Earn points, unlock rewards and more!</p>
-              <div className="gift" aria-hidden="true">🎁</div>
+              <div className="gift" aria-hidden="true"><Icon name="gift" size={44} /></div>
               <button className="btn primary small" onClick={() => show('rewards')}>View Rewards →</button>
             </div>
           </div>
@@ -485,7 +486,7 @@ export default function Page() {
                 <div className="book-body"><strong>{b.title}</strong><br /><span className="muted">{b.format.toUpperCase()} · {pct}% read · {b.lastOpened ? new Date(b.lastOpened).toLocaleDateString() : ''}</span>
                   <div className="prog"><span style={{ width: `${pct}%` }} /></div>
                   <div className="actions">
-                    <button className="btn primary small" onClick={() => openBook(b)}>▶ Open</button>
+                    <button className="btn primary small" onClick={() => openBook(b)}><Icon name="play" size={13} /> Open</button>
                     <button className="btn secondary small" onClick={async () => { const t = prompt('New title', b.title); if (t) { b.title = t; await db.books.put(b); setBooks([...books]); } }}>Rename</button>
                     <button className="btn danger-ghost small" onClick={async () => { if (confirm('Delete this book from this device?')) { await db.books.delete(b.id); setBooks(books.filter(x => x.id !== b.id)); } }}>Delete</button>
                   </div></div>
@@ -496,7 +497,7 @@ export default function Page() {
         {view === 'achievements' && <>
           <h1 className="page-title">Achievements</h1>
           <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats) >= a.max; return (
-            <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}>{a.icon}</div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
+            <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
             <p className="muted">{got ? 'Earned ✓' : `${a.prog(stats)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats) / a.max * 100}%` }} /></div></div>); })}
           </div>
         </>}
@@ -506,9 +507,9 @@ export default function Page() {
           <div className="card">
             <p><strong>{stats.xp} XP</strong> · {Math.floor(stats.totalMinutes)} minutes listened · {stats.recallCorrect} recall answers correct</p>
             {VOICES.map(v => <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--rule)' }}>
-              <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? v.face : '🔒'}</span>
+              <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? <Icon name={v.face as 'flower'} size={24} /> : <Icon name="lock" size={20} />}</span>
               <span><strong>{v.name}</strong><br /><small className="muted">{unlocked(v.id) ? 'Unlocked' : `Locked — ${unlockLabel(v.id)}`}</small></span>
-              {unlocked(v.id) && <button className="btn secondary small" style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}>▶ Preview</button>}
+              {unlocked(v.id) && <button className="btn secondary small" style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}><Icon name="play" size={13} /> Preview</button>}
             </div>)}
           </div>
         </>}
@@ -565,19 +566,19 @@ export default function Page() {
                 {!sentences.length && <p className="muted">No text yet — if this is a scan, use “Read scanned page” above.</p>}
               </div>
             </article>
-            <aside className="reader-side" aria-hidden="true"><div className="side-portrait">❀</div><p>{voiceById(prefs.voice).short} is listening with you.</p></aside>
+            <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><Icon name="flower" size={44} /></div><p>{voiceById(prefs.voice).short} is listening with you.</p></aside>
           </div>
           <div className="player card">
-            <button className="round" aria-label="Previous sentence" onClick={() => void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1))}>⏮</button>
-            <button className="round play big" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? '❚❚' : '▶'}</button>
-            <button className="round" aria-label="Next sentence" onClick={() => void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1))}>⏭</button>
+            <button className="round" aria-label="Previous sentence" onClick={() => void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1))}><Icon name="skipBack" size={19} /></button>
+            <button className="round play big" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
+            <button className="round" aria-label="Next sentence" onClick={() => void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1))}><Icon name="skipFwd" size={19} /></button>
             <div className="track grow"><span style={{ width: `${sentences.length ? (sentIdx + 1) / sentences.length * 100 : 0}%` }} /></div>
             <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} min left</span>
             <label>Speed <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
             <select aria-label="Voice" value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
               {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ' 🔒'}</option>)}
             </select>
-            <button className="btn secondary small" onClick={() => void openRecall()}>✦ Recall check</button>
+            <button className="btn secondary small" onClick={() => void openRecall()}><Icon name="sparkle" size={14} /> Recall check</button>
             <button className="btn primary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>Done for today</button>
           </div>
           <p className="fine">Basic voice (browser) is free and unlimited. When SARVAM_API_KEY is set on the server, playback uses Sarvam Bulbul per-sentence — pay only for what is heard, replays are cached free. Keys: Space play/pause, ←/→ sentence.</p>
@@ -587,8 +588,8 @@ export default function Page() {
       {navOpen && <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
 
       <nav className="bottom-nav" aria-label="Mobile">
-        {([['home', '⌂', 'Home'], ['library', '▤', 'Library'], ['rewards', '♛', 'Rewards'], ['settings', '⚙', 'Settings']] as [View, string, string][]).map(([v, icon, label]) => (
-          <button key={v} className={view === v ? 'active' : ''} onClick={() => show(v)}>{icon}<span>{label}</span></button>
+        {([['home', 'home', 'Home'], ['library', 'book', 'Library'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
+          <button key={v} className={view === v ? 'active' : ''} onClick={() => show(v)}><Icon name={icon} size={20} /><span>{label}</span></button>
         ))}
       </nav>
 
