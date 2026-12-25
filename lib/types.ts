@@ -1,0 +1,27 @@
+export type BookFormat = 'pdf' | 'epub' | 'docx' | 'txt' | 'image';
+export interface Sentence { id: string; text: string; lang: 'en-IN' | 'hi-IN'; chars: number; }
+export interface Chapter { id: string; title: string; order: number; sentences: Sentence[]; }
+export interface Book {
+  id: string; userId: string; title: string; format: BookFormat | 'sample';
+  fileHash: string; createdAt: number; lastOpened: number;
+  /** Original file, kept on-device so scanned pages can be rendered lazily for OCR. */
+  file?: Blob;
+  chapters: Chapter[];
+  /** PDF/image page numbers with no text layer (OCR'd one page at a time, on reach). */
+  pendingPages?: number[];
+  pos?: { chapter: number; sentence: number };
+  ocrText?: Record<number, string>;
+}
+export interface VoicePreset {
+  id: string; short: string; name: string; desc: string; face: string; cls: string;
+  speaker: string; pitch: number; rate: number; temperature: number;
+  unlockMin?: number; unlockDays?: number; minRecall?: number;
+}
+export interface Prefs {
+  name: string; readKind: string; language: 'en-IN' | 'hi-IN'; voice: string;
+  speed: number; dailyGoalMin: number; recallOn: boolean; textScale: number; demo: boolean; onboardingDone: boolean;
+}
+export const DEFAULT_PREFS: Prefs = {
+  name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'hana',
+  speed: 1, dailyGoalMin: 5, recallOn: true, textScale: 1, demo: false, onboardingDone: false,
+};

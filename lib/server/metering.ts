@@ -1,0 +1,56 @@
+import { supabaseAdmin } from './auth';
+
+// Pay-only-for-what-is-heard metering (plan.md 10.3–10.4).
+// With Supabase service key: append-only usage_ledger rows. Without it: in-memory
+// counters (per server instance) so the demo still enforces the same caps.
+export const CHAR_RATE_INR = 2 / 1000;       // Bulbul: ₹2 / 1,000 chars
+export const PER_USER_DAILY_CHARS = 8000;    // ~9 min/day
+export const GLOBAL_DAILY_INR = 80;
+const RATE_LIMIT_PER_MIN = 30;
+
+interface Bucket { day: string; chars: number; minutes: number[]; }
+const mem = new Map<string, Bucket>();
+const globalMem = { day: '', inr: 0 };
+
+function bucketFor(userId: string): Bucket {
+  const day = new Date().toISOString().slice(0, 10);
+  let b = mem.get(userId);
+  if (!b || b.day !== day) { b = { day, chars: 0, minutes: [] }; mem.set(userId, b); }
+  return b;
+}
+
+export type ReserveResult =
+  | { ok: true; remainingChars: number }
+  | { ok: false; code: 'DAILY_CAP' | 'GLOBAL_CAP' | 'RATE_LIMIT'; message: string };
+
+export async function reserveChars(userId: string, chars: number): Promise<ReserveResult> {
+  if (chars > 600) return { ok: false, code: 'DAILY_CAP', message: 'Sentence too long.' };
+  const b = bucketFor(userId);
+  const nowMin = Math.floor(Date.now() / 60000);
+  b.minutes = b.minutes.filter(m => nowMin - m < 1);
+  if (b.minutes.length >= RATE_LIMIT_PER_MIN) return { ok: false, code: 'RATE_LIMIT', message: 'Too fast — give it a moment.' };
+  const day = b.day;
+  if (globalMem.day !== day) { globalMem.day = day; globalMem.inr = 0; }
+  const cost = chars * CHAR_RATE_INR;
+  if (globalMem.inr + cost > GLOBAL_DAILY_INR) return { ok: false, code: 'GLOBAL_CAP', message: "Today's shared listening allowance is used up. Already-played parts still work." };
+  if (b.chars + chars > PER_USER_DAILY_CHARS) return { ok: false, code: 'DAILY_CAP', message: "You've used today's listening time. Already-played parts still work." };
+  b.chars += chars; b.minutes.push(nowMin); globalMem.inr += cost;
+
+  const sb = supabaseAdmin();
+  if (sb) {
+    await sb.from('usage_ledger').insert({ user_id: userId, kind: 'tts', units: chars, cost_inr: cost, status: 'reserved' }).then(() => {}, () => {});
+  }
+  return { ok: true, remainingChars: PER_USER_DAILY_CHARS - b.chars };
+}
+
+export function releaseChars(userId: string, chars: number, billed: boolean) {
+  if (billed) return; // already received by Sarvam — counts as spent (plan.md 10.2)
+  const b = bucketFor(userId); b.chars = Math.max(0, b.chars - chars);
+  globalMem.inr = Math.max(0, globalMem.inr - chars * CHAR_RATE_INR);
+}
+
+export function allowance(userId: string) {
+  const b = bucketFor(userId);
+  const remaining = Math.max(0, PER_USER_DAILY_CHARS - b.chars);
+  return { remainingChars: remaining, remainingMinutes: Math.floor(remaining / 900), usedChars: b.chars };
+}

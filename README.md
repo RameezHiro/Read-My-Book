@@ -4,57 +4,74 @@ Upload a book and hear it read aloud — by a character voice, with the current
 sentence highlighted — then check that you remember it.
 
 Built for the **Sarvam Year-End Hackathon**, Resolution 01: *Read more books and remember it.*
-Full spec: [`plan.md`](plan.md) · Visual spec: [`design.md`](design.md)
+Full spec: [`docs/plan.md`](docs/plan.md) · Visual spec: [`docs/design.md`](docs/design.md) · DB: [`supabase/schema.sql`](supabase/schema.sql)
 
-## Try it (60 seconds, no login)
+## Stack
+
+Next.js + TypeScript (App Router) · Dexie/IndexedDB on-device library · Supabase Auth (Google) + Postgres when configured · Sarvam Bulbul v4 Flash / 105B / Document AI behind server routes · Vercel-ready.
+
+## Run
 
 ```bash
-npx serve .        # or: python -m http.server 8000
-# open the printed URL, press ▶ on the sample — first sentence plays immediately
+npm install
+npm run dev          # http://localhost:3000  (guest mode works with zero config)
+npm test             # cleanup/sentence tests
+npm run build
 ```
 
-- **Try a sample chapter** works with no account and no file.
-- **Upload** a `.txt`, `.pdf`, `.epub`, `.docx` or `.jpg` on the Home/Library screen.
-  Extraction runs on your device (pdf.js / mammoth / JSZip): errors are plain-language
-  (“This PDF is password protected…”, “This book is copy protected…”).
-- Books, progress and stats persist in IndexedDB/localStorage on this device.
-- **Recall check** after a chapter (Settings → on by default): 3 questions, +20 XP each.
+- **Try a sample chapter** works with no account and no file — first sentence in <60s.
+- **Upload** `.txt .pdf .epub .docx .jpg/.png` — extraction is on-device
+  (pdf.js / mammoth / JSZip): errors are plain-language (“This PDF is password
+  protected…”, “This book is copy protected…”). Scanned PDF pages are marked
+  pending and OCR’d **one page at a time, only when reached**.
+- Books, original files, Sarvam audio cache and positions persist in IndexedDB,
+  keyed by user. **Recall check** after a chapter (default on): 3 questions, +20 XP each.
+- Streaks count only heard minutes (replays once/day), unlocks are decided by
+  `/api/activity` on the server; Settings has a judge “preview all voices” switch.
 
-## How Sarvam is used
+## Enabling Sarvam (paid APIs — pay only for what is heard)
 
-| Product | Where | Cost control |
-|---|---|---|
-| Bulbul v4 Flash (TTS) | `api/tts.js`, one sentence per call, only on play | Nothing is synthesised at upload; replays are cached by the client; 600-char max per call; daily cap guard |
-| Sarvam 105B (recall) | `api/recall.js`, only heard sentences (≤ last 40) | Generated once per session; client falls back to local questions on failure |
-| Document AI (OCR) | Scanned/photo pages — *not enabled in this demo build* (see below) | Lazy, per-page only, when a key is set |
+1. Deploy to Vercel (root is the Next app; `app/api/*` become functions).
+2. Set server env (never commit a real key — repo is public): `SARVAM_API_KEY`, `PAID_APIS_ENABLED=true`.
+   See [`.env.example`](.env.example).
+3. Client then calls `/api/tts` **once per sentence, on play**, prefetches one ahead,
+   caches every clip (replays free), speed applied in-browser. Caps: 600 chars/call,
+   8,000 chars/user/day (~9 min), ₹80/day global guard, 30 calls/min, kill switch.
+   Without a key: free browser **Basic voice**, honestly labelled.
+4. Recall uses Sarvam 105B on only the heard sentences; client falls back to local
+   questions on any failure. OCR uses Document AI per page (20 pages/day cap);
+   without a key the reader says so plainly.
 
-Without a key, playback uses the browser **Basic voice** (free, unlimited) and recall
-uses local cloze questions. The UI labels this honestly.
+## Enabling Google login + metering DB (Supabase)
 
-## Enabling Sarvam
-
-1. Deploy to Vercel (repo root is the site; `api/` becomes serverless functions).
-2. Set `SARVAM_API_KEY` in Vercel → Settings → Environment Variables (never commit it —
-   this repo is public). See [`.env.example`](.env.example).
-3. Audition voices (plan.md §9.2): the two starters are preset in `api/tts.js`
-   (`sanchita_en_companion` pitch +0.15, `shubh_enhi_companion` pitch −0.1).
-   Budget ≤ ₹50; freeze once chosen.
-
-## Not in this demo build (plan.md P1/P2)
-
-- Google login via Supabase Auth (`profiles`/`preferences`/`usage_ledger` tables, RLS) — keys/accounts not available yet; local user keying is stubbed by prefs.
-- OCR for scanned pages/photos (Document AI async job, lazy per page, ₹0.50/page cap 20/day).
-- Word-level highlighting (no timestamps from Bulbul REST — sentence highlight only, per plan §11).
-- Achievements beyond the five wired badges, PWA/offline, cross-device sync.
+1. Create a Supabase project; run [`supabase/schema.sql`](supabase/schema.sql) (RLS: users read own rows; only service role writes activity/unlocks/usage).
+2. Google Cloud OAuth client → Supabase Auth Google provider (redirect `https://<project>.supabase.co/auth/v1/callback`); add `localhost:3000` + prod URL to redirect allow-list; publish consent screen.
+3. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (Vercel env / `.env.local`).
+4. Paid routes then require a verified Bearer session; metering writes to `usage_ledger`.
+   Without Supabase env the app runs as a local **guest** — no fake sign-in claims.
 
 ## Privacy
 
-Your file stays on this device. Sentences you listen to are sent to Sarvam to create
-audio. Scanned pages you open are sent to Sarvam to read the text. Book text and audio
-are never stored on our server. Only upload material you have the right to use.
+Your file stays on this device. The sentences you listen to are sent to Sarvam to
+create audio. Scanned pages you open are sent to Sarvam to read the text. Book
+text/audio are never stored on our server. Only upload material you have the right to use.
 
-## Verify locally
+## Structure (plan.md §17)
 
-```bash
-node --check app.js && node --check api/tts.js && node --check api/recall.js
 ```
+app/            page + api routes (tts, recall, ocr, me, activity)
+lib/extract/    pdf, epub, docx, txt, image handling, cleanup, sentences
+lib/player.ts   queue, cache, highlight playback (prefetch-one-ahead)
+lib/server/     sarvam clients, auth, metering, state
+lib/db.ts       Dexie (books, audioCache, positions)
+public/         (sample text is built-in; add pre-generated preview clips here)
+docs/           plan.md, design.md
+supabase/       schema.sql
+tests/          cleanup + sentence-splitting tests
+```
+
+## Known limits in this build
+
+- Voice presets are from plan.md's audition candidate list — freeze after listening tests (₹50 budget).
+- Word-level highlight deferred (Bulbul REST returns no timestamps) — sentence highlight ships instead.
+- PWA/offline, cross-device sync, whole-book translation: post-hackathon (plan.md §5/Phase 5).
