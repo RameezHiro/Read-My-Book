@@ -375,18 +375,13 @@ export default function Page() {
               </div>
               <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
             </div>
-            <div className="hero-art" aria-hidden="true">
-              <div className="moon" /><div className="petal p1" /><div className="petal p2" /><div className="petal p3" /><div className="petal p4" />
-              <svg viewBox="0 0 220 260" className="hero-figure">
-                <circle cx="110" cy="88" r="52" fill="#f6d7c9" />
-                <path d="M52 84c0-48 26-74 58-74s58 26 58 74c0 44 18 62 26 92 4 16-18 18-28 4-8-12-8-34-8-52l-4-34c-2-14-8-20-18-20h-52c-10 0-16 6-18 20l-4 34c0 18-2 40-10 52-10 14-30 10-26-4 8-30 26-48 26-92z" fill="#2b1d22" />
-                <path d="M150 44l34-12-6 26c-8 8-20 6-30-2z" fill="#ae1f36" />
-                <circle cx="92" cy="92" r="5" fill="#ae1f36" /><circle cx="130" cy="92" r="5" fill="#ae1f36" />
-                <path d="M102 116c5 4 11 4 16 0" stroke="#ae1f36" strokeWidth="3" fill="none" strokeLinecap="round" />
-                <path d="M58 250c6-46 24-74 52-74s46 28 52 74z" fill="#403a66" />
-                <path d="M92 176l18 26 18-26" stroke="#f9dde0" strokeWidth="5" fill="none" />
-              </svg>
-              <div className="hero-branch"><Icon name="flower" size={30} /></div>
+            {/* Hero artwork slot: replace this placeholder with responsive
+                <picture> art (desktop + mobile sources) when ready. */}
+            <div className="hero-art">
+              <div className="hero-art-empty" role="img" aria-label="Character artwork coming soon">
+                <Icon name="flower" size={34} />
+                <span>Hero artwork coming soon</span>
+              </div>
             </div>
           </div>
 
