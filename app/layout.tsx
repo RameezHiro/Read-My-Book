@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { APP_NAME } from '@/lib/brand';
 import './globals.css';
 
 export const viewport: Viewport = {
@@ -8,7 +9,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'Readora — Upload. Listen. Fall in love with books again.',
+  title: `${APP_NAME} — Upload. Listen. Fall in love with books again.`,
   description: 'Upload any book and have it read to you by an expressive character voice, with the text lighting up as you go — then check that you remember it.',
 };
 

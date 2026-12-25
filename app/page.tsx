@@ -8,6 +8,7 @@ import { api, browserSupabase, supabaseConfigured } from '@/lib/supabase-browser
 import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
 import { DEFAULT_PREFS } from '@/lib/types';
+import { APP_NAME } from '@/lib/brand';
 
 type View = 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
 interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; }
@@ -332,7 +333,7 @@ export default function Page() {
     <div className="app">
       <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Primary">
         <div className="side-head">
-          <div className="brand"><span className="brand-mark" aria-hidden="true">❦</span><span>Readora</span></div>
+          <div className="brand"><span className="brand-mark" aria-hidden="true">❦</span><span>{APP_NAME}</span></div>
           <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}>✕</button>
         </div>
         <nav>
@@ -347,7 +348,7 @@ export default function Page() {
       <main>
         <header className="topbar">
           <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
-          <div className="brand mobile-brand"><span aria-hidden="true">❦</span> Readora</div>
+          <div className="brand mobile-brand"><span aria-hidden="true">❦</span> {APP_NAME}</div>
           <div className="top-actions">
             <span className="xp" title="Experience points">✦ {stats.xp} XP</span>
             {supabaseConfigured() && !userEmail
@@ -593,7 +594,7 @@ export default function Page() {
 
       {showOnboarding && <div className="modal" role="dialog" aria-modal="true" aria-labelledby="obTitle">
         <div className="modal-card">
-          <h2 id="obTitle">Welcome to Readora</h2>
+          <h2 id="obTitle">Welcome to {APP_NAME}</h2>
           <p className="muted">Three quick choices — all skippable, all editable in Settings.</p>
           <form onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget); persistPrefs({ ...prefs, name: String(fd.get('name') || prefs.name), voice: String(fd.get('voice')), dailyGoalMin: Number(fd.get('goal')), onboardingDone: true }); setShowOnboarding(false); showToast('You’re all set. Try the sample chapter!'); }}>
             <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>What should we call you? <input name="name" type="text" defaultValue={prefs.name} /></label>

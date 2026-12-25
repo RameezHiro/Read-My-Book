@@ -1,4 +1,4 @@
-# Readora (Read-My-Book)
+# Read My Book
 
 Upload a book and hear it read aloud — by a character voice, with the current
 sentence highlighted — then check that you remember it.
