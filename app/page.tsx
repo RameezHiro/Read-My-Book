@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, listBooks } from '@/lib/db';
 import { fileToBook, renderPdfPageJpeg, sampleBook, ExtractError } from '@/lib/extract/extract';
 import { cleanText, splitSentences, uid } from '@/lib/extract/cleanup';
-import { fetchTtsBlob, speakSentence, prefetchOneAhead, type SpeakHandle } from '@/lib/player';
+import { fetchTtsBlob, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, type SpeakHandle } from '@/lib/player';
 import { api, browserSupabase, supabaseConfigured } from '@/lib/supabase-browser';
 import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
@@ -314,7 +314,10 @@ export default function Page() {
     if ('speechSynthesis' in window) {
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance('Hello! I would love to read with you today.');
-      u.pitch = Math.max(0, Math.min(2, 1 + v.pitch)); u.rate = v.rate;
+      const bv = pickBrowserVoice(v, prefs.language);
+      if (bv) u.voice = bv;
+      u.lang = bv?.lang || prefs.language;
+      u.pitch = browserPitch(v); u.rate = v.rate * (prefs.speed || 1);
       speechSynthesis.speak(u);
     }
   };

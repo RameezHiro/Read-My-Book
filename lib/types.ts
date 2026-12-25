@@ -15,6 +15,8 @@ export interface Book {
 export interface VoicePreset {
   id: string; short: string; name: string; desc: string; face: string; cls: string;
   speaker: string; pitch: number; rate: number; temperature: number;
+  /** Used to pick a matching browser voice in Basic-voice fallback mode. */
+  gender: 'female' | 'male';
   unlockMin?: number; unlockDays?: number; minRecall?: number;
 }
 export interface Prefs {

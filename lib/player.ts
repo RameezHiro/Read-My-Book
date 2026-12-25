@@ -27,6 +27,28 @@ export async function fetchTtsBlob(userId: string, text: string, voice: VoicePre
 
 const sharedAudio = typeof window !== 'undefined' ? new Audio() : null;
 
+/* Browser (Basic voice) selection: match the preset's gender by voice name,
+   and map pitch strongly (female ≈1.3–1.45, male ≈0.6–0.8) so presets stay
+   audibly distinct even on devices with only one built-in voice. */
+const FEMALE_HINT = /female|zira|aria|jenny|samantha|heera|swara|priya|neerja|kajal|isha/i;
+const MALE_HINT = /male|david|christopher|eric|james|daniel|alex|fred|hemant|rishi|madhur|ravi/i;
+export function pickBrowserVoice(preset: VoicePreset, lang: string): SpeechSynthesisVoice | null {
+  if (!('speechSynthesis' in window)) return null;
+  const vs = speechSynthesis.getVoices();
+  if (!vs.length) return null;
+  const want = lang === 'hi-IN' ? /hi[-_]/i : /^en/i;
+  const pool = vs.filter(x => want.test(x.lang));
+  const candidates = pool.length ? pool : vs;
+  const isFemale = (name: string) => FEMALE_HINT.test(name);
+  const isMale = (name: string) => !isFemale(name) && MALE_HINT.test(name);
+  const match = preset.gender === 'female' ? candidates.find(x => isFemale(x.name)) : candidates.find(x => isMale(x.name));
+  return match || candidates[0] || null;
+}
+export function browserPitch(preset: VoicePreset): number {
+  const base = preset.gender === 'female' ? 1.25 : 0.72;
+  return Math.min(2, Math.max(0.3, base + preset.pitch));
+}
+
 /**
  * Speak one sentence. Prefetch of the *next* sentence is the caller's job
  * (prefetchOneAhead): exactly one unit ahead, never more.
@@ -50,12 +72,10 @@ export function speakSentence(opts: {
     if (!('speechSynthesis' in window)) return finish();
     const clean = text.replace(/[*_#`>]/g, '');
     const u = new SpeechSynthesisUtterance(clean);
-    const vs = speechSynthesis.getVoices();
-    const want = lang === 'hi-IN' ? /hi[-_]/i : /^en/i;
-    const v = vs.find(x => want.test(x.lang) && (/female|zira|aria|jenny|samantha|swara|madhur/i.test(x.name))) || vs.find(x => want.test(x.lang));
+    const v = pickBrowserVoice(voice, lang);
     if (v) u.voice = v;
     u.lang = v?.lang || lang;
-    u.pitch = voice.pitch > 0 ? Math.min(2, 1 + voice.pitch) : Math.max(0, 1 + voice.pitch);
+    u.pitch = browserPitch(voice);
     u.rate = voice.rate * speed;
     u.onend = finish;
     u.onerror = () => finish();
