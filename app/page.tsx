@@ -52,6 +52,7 @@ export default function Page() {
   const [recallScore, setRecallScore] = useState(0);
   const [ocrBusy, setOcrBusy] = useState<number | null>(null);
   const [sort, setSort] = useState<'recent' | 'title'>('recent');
+  const [navOpen, setNavOpen] = useState(false);
   const [userId, setUserId] = useState('guest');
   const [userEmail, setUserEmail] = useState('');
 
@@ -302,7 +303,7 @@ export default function Page() {
   const continueBook = [...books].sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0))[0];
   const nextVoice = VOICES.find(v => !unlocked(v.id));
 
-  const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); };
+  const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); };
 
   const previewVoice = (vId: string) => {
     if (!unlocked(vId)) { showToast(`Locked — ${voiceById(vId).short}: ${unlockLabel(vId)}.`); return; }
@@ -329,8 +330,11 @@ export default function Page() {
 
   return (
     <div className="app">
-      <aside className="sidebar" aria-label="Primary">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">❦</span><span>Readora</span></div>
+      <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Primary">
+        <div className="side-head">
+          <div className="brand"><span className="brand-mark" aria-hidden="true">❦</span><span>Readora</span></div>
+          <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}>✕</button>
+        </div>
         <nav>
           {([['home', '⌂ Home'], ['library', `▤ My Library`], ['achievements', '♛ Achievements'], ['rewards', '🎁 Rewards'], ['settings', '⚙ Settings']] as [View, string][]).map(([v, label]) => (
             <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} onClick={() => show(v)}>{label}{v === 'library' && <span className="count">{books.length}</span>}</button>
@@ -342,6 +346,7 @@ export default function Page() {
 
       <main>
         <header className="topbar">
+          <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}>☰</button>
           <div className="brand mobile-brand"><span aria-hidden="true">❦</span> Readora</div>
           <div className="top-actions">
             <span className="xp" title="Experience points">✦ {stats.xp} XP</span>
@@ -577,6 +582,8 @@ export default function Page() {
           <p className="fine">Basic voice (browser) is free and unlimited. When SARVAM_API_KEY is set on the server, playback uses Sarvam Bulbul per-sentence — pay only for what is heard, replays are cached free. Keys: Space play/pause, ←/→ sentence.</p>
         </>}
       </main>
+
+      {navOpen && <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
 
       <nav className="bottom-nav" aria-label="Mobile">
         {([['home', '⌂', 'Home'], ['library', '▤', 'Library'], ['rewards', '♛', 'Rewards'], ['settings', '⚙', 'Settings']] as [View, string, string][]).map(([v, icon, label]) => (
