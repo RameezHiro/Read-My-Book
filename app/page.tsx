@@ -4,7 +4,7 @@ import { db, listBooks } from '@/lib/db';
 import { fileToBook, renderPdfPageJpeg, sampleBook, ExtractError } from '@/lib/extract/extract';
 import { cleanText, splitSentences, uid } from '@/lib/extract/cleanup';
 import { fetchTts, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, setPlayerVolume, storageBytes, type SpeakHandle } from '@/lib/player';
-import { api, browserSupabase, supabaseConfigured } from '@/lib/supabase-browser';
+import { api, authIdentity, browserSupabase, restoreBrowserSession, supabaseConfigured, type AuthIdentity } from '@/lib/supabase-browser';
 import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
 import { DEFAULT_PREFS } from '@/lib/types';
@@ -91,7 +91,8 @@ export default function Page() {
   const [sort, setSort] = useState<'recent' | 'title'>('recent');
   const [navOpen, setNavOpen] = useState(false);
   const [userId, setUserId] = useState('guest');
-  const [userEmail, setUserEmail] = useState('');
+  const [authIdentityState, setAuthIdentityState] = useState<AuthIdentity | null>(null);
+  const userEmail = authIdentityState?.email || '';
   const [toastKind, setToastKind] = useState<'info' | 'error'>('info');
   const [preparing, setPreparing] = useState(false);
   const [srAnnounce, setSrAnnounce] = useState(''); // §6: polite SR announcements of sentence changes
@@ -209,26 +210,28 @@ export default function Page() {
       const sb = browserSupabase();
       let resolvedUid = 'guest';
       if (sb) {
-        // Strip OAuth tokens from the URL fragment once supabase-js has stored
-        // the session — tokens in the address bar leak via screenshots/history.
-        setTimeout(() => {
-          if (location.hash.includes('access_token=')) {
-            try { history.replaceState(null, '', location.hash.startsWith('#/') ? location.hash : '#/'); } catch {}
-          }
-        }, 1200);
-        const { data } = await sb.auth.getSession();
-        if (data.session?.user) {
-          resolvedUid = data.session.user.id;
-          userIdRef.current = resolvedUid; setUserId(resolvedUid); setUserEmail(data.session.user.email || '');
+        // Let supabase-js consume implicit OAuth parameters and establish the
+        // session first. It removes the access_token fragment itself.
+        const initialIdentity = await restoreBrowserSession();
+        if (initialIdentity) {
+          resolvedUid = initialIdentity.id;
+          userIdRef.current = resolvedUid;
+          setUserId(resolvedUid);
+          setAuthIdentityState(initialIdentity);
           loadUserLocal(resolvedUid);
         }
-        sb.auth.onAuthStateChange((_e, session) => {
-          if (session?.user) {
-            userIdRef.current = session.user.id; setUserId(session.user.id); setUserEmail(session.user.email || '');
-            loadUserLocal(session.user.id);
-            void refreshBooks(session.user.id);
+        sb.auth.onAuthStateChange((_event, session) => {
+          const identity = authIdentity(session?.user);
+          if (identity) {
+            userIdRef.current = identity.id;
+            setUserId(identity.id);
+            setAuthIdentityState(identity);
+            loadUserLocal(identity.id);
+            void refreshBooks(identity.id);
           } else {
-            userIdRef.current = 'guest'; setUserId('guest'); setUserEmail('');
+            userIdRef.current = 'guest';
+            setUserId('guest');
+            setAuthIdentityState(null);
             loadUserLocal('guest');
             void refreshBooks('guest');
           }
@@ -302,7 +305,7 @@ export default function Page() {
     // (supabase-js doesn't append it for sb_publishable_ keys → "No API key found").
     const { data, error } = await sb.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin, scopes: 'openid email profile', skipBrowserRedirect: true },
+      options: { redirectTo: window.location.origin + '/', scopes: 'openid email profile', skipBrowserRedirect: true },
     });
     if (error || !data?.url) { showToast('Could not start Google sign-in. Try again.'); return; }
     const url = new URL(data.url);
@@ -724,9 +727,15 @@ export default function Page() {
           <div className="top-actions">
             <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
             <span className="xp" title="Experience points">{stats.xp} XP</span>
-            {supabaseConfigured() && !userEmail
+            {supabaseConfigured() && !authIdentityState
               ? <GoogleSignInButton onClick={googleSignIn} navbar />
-              : <span className="muted account-nav-email" title={userEmail || 'Guest'}>{userEmail || 'Guest'}</span>}
+              : authIdentityState
+                ? <button className="account-avatar-btn" type="button" aria-label={`Account: ${authIdentityState.email}`} title={`${authIdentityState.name} · ${authIdentityState.email}`} onClick={() => show('settings')}>
+                    {authIdentityState.avatarUrl
+                      ? <img src={authIdentityState.avatarUrl} alt="" width="36" height="36" referrerPolicy="no-referrer" />
+                      : <span>{(authIdentityState.name || authIdentityState.email || 'G').trim().charAt(0).toUpperCase()}</span>}
+                  </button>
+                : null}
             <button className="icon-btn bell-btn" aria-label="Notifications" title="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}><Icon name="bell" size={19} /></button>
             <button className="avatar" aria-label="Profile and settings" title={`${prefs.name} — profile & settings`} onClick={() => show('settings')}>{(prefs.name || 'R').trim().charAt(0).toUpperCase()}</button>
           </div>
@@ -928,11 +937,17 @@ export default function Page() {
         {view === 'settings' && <>
           <h1 className="page-title">Settings</h1>
           <form className="card form form-wide" onSubmit={e => e.preventDefault()}>
-            {userEmail ? (
-              <div className="account-card" role="status">
-                <div className="account-provider"><GoogleG size={18} /><span>Google account</span></div>
-                <strong className="account-email">{userEmail}</strong>
-                <span className="account-state">Signed in</span>
+            {authIdentityState ? (
+              <div className="account-card account-card-connected" role="status">
+                {authIdentityState.avatarUrl
+                  ? <img className="account-avatar" src={authIdentityState.avatarUrl} alt="" width="56" height="56" referrerPolicy="no-referrer" />
+                  : <div className="account-avatar account-avatar-fallback">{(authIdentityState.name || authIdentityState.email || 'G').trim().charAt(0).toUpperCase()}</div>}
+                <div className="account-details">
+                  <div className="account-provider"><GoogleG size={18} /><span>Google account</span></div>
+                  <strong className="account-name">{authIdentityState.name}</strong>
+                  <span className="account-email">{authIdentityState.email}</span>
+                </div>
+                <span className="account-state">Connected</span>
               </div>
             ) : (
               <div className="account-card account-card-guest" role="status">
@@ -957,7 +972,7 @@ export default function Page() {
             <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
             <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
             {supabaseConfigured()
-              ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setUserEmail(''); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
+              ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setAuthIdentityState(null); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
               : <GoogleSignInButton onClick={googleSignIn} />}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
             {!showDelete
