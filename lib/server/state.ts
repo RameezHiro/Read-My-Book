@@ -1,4 +1,5 @@
 import { VOICES } from '../voices';
+import { supabaseAdmin } from './auth';
 
 // Shared server state helpers (kept out of route files — Next forbids extra exports there).
 export interface MeState { totalMinutes: number; recallCorrect: number; days: Record<string, number>; goalMin: number; }
@@ -41,6 +42,46 @@ export function sanitizePrefs(body: any): Record<string, unknown> {
   if (typeof body.display_name === 'string') out.display_name = body.display_name.slice(0, 80);
   if (body.a11y_json && typeof body.a11y_json === 'object' && !Array.isArray(body.a11y_json)) out.a11y_json = body.a11y_json;
   return out;
+}
+
+/**
+ * B-02: when Supabase is configured, daily_activity/recall_attempts are the
+ * durable record; the in-memory map mirrors them for this instance. Load on
+ * /api/me so streaks/unlocks survive cold starts. Best-effort: any failure
+ * falls back to in-memory state only.
+ */
+export async function loadPersistedState(userId: string): Promise<MeState | null> {
+  const sb = supabaseAdmin();
+  if (!sb || userId === 'guest') return null;
+  try {
+    const [{ data: act }, { data: rec }] = await Promise.all([
+      sb.from('daily_activity').select('local_date, seconds').eq('user_id', userId),
+      sb.from('recall_attempts').select('score').eq('user_id', userId),
+    ]);
+    if (!act && !rec) return null;
+    const s = stateFor(userId);
+    if (act?.length) {
+      for (const r of act as any[]) {
+        const mins = (s.days[r.local_date] || 0);
+        s.days[r.local_date] = Math.max(mins, (r.seconds || 0) / 60);
+      }
+      s.totalMinutes = Math.max(s.totalMinutes, Object.values(s.days).reduce((a, b) => a + b, 0));
+    }
+    if (rec?.length) s.recallCorrect = Math.max(s.recallCorrect, (rec as any[]).reduce((a, r) => a + (r.score || 0), 0));
+    return s;
+  } catch { return null; }
+}
+
+export async function persistActivity(userId: string, today: string, s: MeState, newUnlocks: string[], recallCreditedNow: number) {
+  const sb = supabaseAdmin();
+  if (!sb || userId === 'guest') return;
+  try {
+    await sb.from('daily_activity').upsert(
+      { user_id: userId, local_date: today, seconds: Math.round((s.days[today] || 0) * 60), goal_met: (s.days[today] || 0) >= (s.goalMin || 5) },
+      { onConflict: 'user_id,local_date' });
+    if (newUnlocks.length) await sb.from('unlocks').insert(newUnlocks.map(k => ({ user_id: userId, unlock_key: k })));
+    if (recallCreditedNow > 0) await sb.from('recall_attempts').insert({ user_id: userId, score: recallCreditedNow, total: recallCreditedNow });
+  } catch { /* best-effort persistence */ }
 }
 
 export function unlocksFor(s: MeState) {

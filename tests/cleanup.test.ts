@@ -77,9 +77,9 @@ describe('F-04 glued chapter headings', () => {
 });
 
 describe('cacheKey / detectLang', () => {
-  it('is stable per voice+lang', () => {
-    expect(cacheKey('hello', 'hana', 'en-IN')).toBe(cacheKey('hello', 'hana', 'en-IN'));
-    expect(cacheKey('hello', 'hana', 'en-IN')).not.toBe(cacheKey('hello', 'ren', 'en-IN'));
+  it('is stable per voice+lang', async () => {
+    expect(await cacheKey('hello', 'hana', 'en-IN')).toBe(await cacheKey('hello', 'hana', 'en-IN'));
+    expect(await cacheKey('hello', 'hana', 'en-IN')).not.toBe(await cacheKey('hello', 'ren', 'en-IN'));
   });
   it('detects Devanagari', () => { expect(detectLang('नमस्ते दुनिया')).toBe('hi-IN'); });
 });

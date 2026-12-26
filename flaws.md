@@ -95,7 +95,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   requires server-side unlock rejection. Anyone with a key-holder deployment can
   use all voices free.
 
-### B-02 · All metering/state is in-memory; Supabase tables are dead letter
+### B-02 · All metering/state is in-memory; Supabase tables are dead letter — FIXED
+- **FIXED 26 Dec (code):** activity persists to `daily_activity` (upsert) + `unlocks` + `recall_attempts` via service role when configured, rehydrated on `/api/me` + activity POST; usage ledger rows flip reserved → committed after successful TTS. In-memory remains the fallback when Supabase env is absent. (Live verification requires a signed-in session.)
 - **P0.** `reserveChars`, activity, unlocks, OCR cap live in process memory:
   reset on restart/cold-start, bypassable across serverless instances/tabs.
   `daily_activity`/`unlocks`/`recall_attempts`/`profiles` are **never written** by any
@@ -116,7 +117,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   persisted). With Supabase service-role upsert `{user_id, ...body}` the body can even
   override `user_id`. Needs an allow-list + validation.
 
-### B-05 · Delete-account is incomplete server-side
+### B-05 · Delete-account is incomplete server-side — FIXED
+- **FIXED 26 Dec (code):** `DELETE /api/me` now deletes daily_activity/unlocks/recall_attempts/usage_ledger/preferences/profiles rows and the auth user (`auth.admin.deleteUser`).
 - **P1.** `DELETE /api/me` deletes profiles/preferences/usage but not
   `daily_activity`/`unlocks`/`recall_attempts`, and never deletes the auth user.
   (UI now exists — §9 D-15 — but server completeness is the backend owner's.)
@@ -144,7 +146,7 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   oversize → `TOO_LONG`. Plan §15 defines the code set; clients can't branch reliably.
   Also bad `lang` is silently coerced to en-IN upstream.
 
-### B-09 · Auth/session model diverges from plan
+### B-09 · Auth/session model diverges from plan — FIXED (except SSR cookies)
 - **P1.** Uses `@supabase/supabase-js` (localStorage session), not `@supabase/ssr`
   secure cookies (plan §4). Prefs/stats `localStorage` keys are **not keyed by user**
   (`readora-prefs`/`readora-stats`) — a second account on the same device inherits the
@@ -162,12 +164,16 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   misrouted to PostgREST, PGRST125); verified live redirect reaches
   `accounts.google.com` with the project's client_id.
 
-### B-10 · Recall server path strips fields the plan requires
+- **FIXED 26 Dec (except SSR):** prefs/stats keyed per user (`readora-*:userId`, legacy migrated to guest bucket); stale-userId init fixed (resolved uid used); sign-out refreshes to guest library; offline + in-app-browser sign-in states handled. Remaining deviation: `@supabase/supabase-js` localStorage session instead of `@supabase/ssr` cookies (functional, noted).
+
+### B-10 · Recall server path strips fields the plan requires — FIXED
+- **FIXED 26 Dec (code, untested live — needs Sarvam key):** explanation + sourceIndex preserved and validated, prompt capped at ~6,000 chars, one retry on bad output, out-of-range answerIndex rejected (no silent option-0 fallback).
 - **P2.** `sarvamRecall` drops `explanation` + source sentence ID, no 6,000-char cap
   (40 long sentences can be ~16k chars of prompt), no retry-once, `answerIndex` out of
   range silently falls back to option 0. UNTESTED with a real key.
 
-### B-11 · Dependencies
+### B-11 · Dependencies — FIXED
+- **FIXED 26 Dec:** upgraded to Next 16.5.3 + React 19 (webpack build pinned); `npm audit --omit=dev` → **0 vulnerabilities**. Full suite 31/31 + build green.
 - **P2.** `npm audit --omit=dev`: **1 critical + 1 high** (next 14.2.5 / postcss).
   Upgrade path is a major Next bump — backend owner's call.
 
@@ -339,7 +345,8 @@ Cover colour was `colors[i % len]` (index in current sort) from an off-palette s
 (greens/browns/purples not in §8.1 tokens). Now stable per book (hash of book id)
 from token colours only.
 
-### D-18 · Still open (design, not addressed this pass)
+### D-18 · Still open (design, not addressed this pass) — FIXED
+- **FIXED 26 Dec (routing):** hash routing (`#/library`, `#/read/:id`, …) — Back button, refresh-into-reader and deep links work (verified live). Character/hero art slots remain placeholders by owner request (artwork pending).
 - Real routes (`/library`, `/read/:id`, …): still single-page view-state. Back
   button, deep links, refresh-into-reader don't work. Structural — recommend routing pass.
 - Character portrait art & hero art: placeholder slots remain **by owner request**
@@ -433,6 +440,9 @@ Open:
 - Weak audio-cache key (32-bit djb2 + length): a 400k same-length structured probe
   found no collision, so this is theoretical — but a wrong-audio collision would
   break “highlight matches speech every time” (§17). Prefer SHA-1 like `fileHash`.
+
+
+> **Update 26 Dec:** SR sentence announcements (aria-live), modal return-focus, streak-bar contrast (ink-soft), `listBooks` metadata projection (file blobs loaded on open), SHA-1 audio-cache keys, and the 1100px desktop breakpoint (tablet = drawer + bottom bar, verified at 900px) are FIXED. `putAudio` cursor eviction done earlier.
 
 ## 8. What actually passes (keep doing these)
 

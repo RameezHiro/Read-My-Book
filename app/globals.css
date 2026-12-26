@@ -13,7 +13,7 @@
 *{box-sizing:border-box}html{scroll-behavior:smooth}html,body{overflow-x:hidden;overflow-x:clip;max-width:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:"Source Serif 4",Georgia,serif;font-size:1rem;line-height:1.45}
 img,svg,video,canvas{max-width:100%}.app>*,main,.card,.view{min-width:0}
-.hidden{display:none!important}.muted{color:var(--ink-soft);font-size:.875rem}.fine{color:var(--ink-soft);font-size:.8rem}.crimson{color:var(--crimson)}.link{color:var(--crimson);font-weight:700;cursor:pointer;text-decoration:underline}
+.hidden{display:none!important}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.muted{color:var(--ink-soft);font-size:.875rem}.fine{color:var(--ink-soft);font-size:.8rem}.crimson{color:var(--crimson)}.link{color:var(--crimson);font-weight:700;cursor:pointer;text-decoration:underline}
 button,input,select{font:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--crimson);outline-offset:2px}
 .app{display:block;min-height:100vh}
 /* sidebar: fixed drawer — static on desktop, off-canvas (hamburger) on mobile */
@@ -23,8 +23,17 @@ button,input,select{font:inherit}button{cursor:pointer}:focus-visible{outline:2p
 .nav-close{display:none;width:44px;height:44px;flex:none;border:1px solid var(--rule);border-radius:50%;background:var(--surface);place-items:center;font-size:1rem}
 .hamburger{display:none;width:44px;height:44px;flex:none;border:1px solid var(--rule);border-radius:50%;background:var(--surface);place-items:center;font-size:1.2rem}
 .nav-backdrop{display:none}
-@media(min-width:768px){.sidebar{transform:none}.app main{margin-left:var(--sidebar-w);margin-right:0;width:auto;max-width:1540px;padding:18px 36px 72px}.card{padding:20px}.grid-2{gap:16px}.grid-4{gap:16px}.brand{font-size:1.45rem}.nav-item{font-size:1.05rem;padding:12px 16px}}
-@media(max-width:767px){.hamburger{display:grid}.nav-close{display:grid}.nav-backdrop{display:block;position:fixed;inset:0;width:100%;height:100%;background:rgba(33,24,27,.45);border:0;z-index:39}.sidebar{width:min(280px,82vw)}}
+@media(min-width:1100px){.sidebar{transform:none}.app main{margin-left:var(--sidebar-w);margin-right:0;width:auto;max-width:1540px;padding:18px 36px 72px}.card{padding:20px}.grid-2{gap:16px}.grid-4{gap:16px}.brand{font-size:1.45rem}.nav-item{font-size:1.05rem;padding:12px 16px}}
+/* Tablet (768–1099): drawer sidebar via hamburger + bottom tab bar (design §9); phones (<768) keep bottom bar only, no hamburger. */
+@media(min-width:768px) and (max-width:1099px){
+  .hamburger{display:grid}.mobile-brand{display:flex}
+  .nav-close{display:grid}.nav-backdrop{display:block;position:fixed;inset:0;width:100%;height:100%;background:rgba(33,24,27,.45);border:0;z-index:39}
+  .app main{padding-bottom:104px}
+  .app .bottom-nav{display:flex;position:fixed;bottom:0;left:0;right:0;width:100%;background:var(--surface);border-top:1px solid var(--rule);z-index:15;padding-bottom:env(safe-area-inset-bottom)}
+  .app .bottom-nav button{flex:1 1 0;min-width:0;background:none;border:0;padding:8px 2px 10px;display:grid;place-items:center;font-size:1.15rem;color:var(--ink-soft)}
+  .app .bottom-nav button span{font-size:.72rem}.app .bottom-nav button.active{color:var(--crimson);box-shadow:inset 0 3px 0 var(--crimson)}
+}
+@media(max-width:767px){.hamburger{display:none!important}.nav-close{display:grid}.nav-backdrop{display:block;position:fixed;inset:0;width:100%;height:100%;background:rgba(33,24,27,.45);border:0;z-index:39}.sidebar{width:min(280px,82vw)}}
 .brand{font-family:"Cormorant Garamond",Georgia,serif;font-size:1.32rem;font-weight:700;display:flex;gap:8px;align-items:center;white-space:nowrap}.brand-mark{color:var(--crimson)}
 .nav-item{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:999px;padding:10px 14px;font-weight:600;color:var(--ink);min-height:44px}
 .nav-item:hover{background:var(--blush)}.nav-item.active{background:var(--blush);color:var(--crimson-deep)}
@@ -89,7 +98,7 @@ sentence,.sent{cursor:pointer;border-radius:6px;padding:1px 2px;transition:backg
 .cat{text-align:right;color:var(--ink-soft);font-size:.85rem;font-style:italic;margin-top:8px}
 /* stats */
 .stat-big{display:flex;justify-content:flex-start;gap:14px;align-items:end;font-size:1.4rem;font-weight:700}
-.bars{display:flex;gap:4px;align-items:end}.bars i{width:10px;background:var(--sakura);border-radius:3px 3px 0 0;display:block}
+.bars{display:flex;gap:4px;align-items:end}.bars i{width:10px;background:var(--ink-soft);border-radius:3px 3px 0 0;display:block}
 .bars i.today{background:var(--crimson)}
 .badges{display:flex;gap:10px;flex-wrap:wrap}
 .hex{width:52px;height:58px;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);display:grid;place-items:center;font-size:1.3rem;background:var(--blush)}

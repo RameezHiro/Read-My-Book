@@ -29,4 +29,8 @@ export async function putAudio(key: string, userId: string, blob: Blob) {
   for (const k of evict) await db.audioCache.delete(k);
 }
 export const getAudio = async (key: string) => (await db.audioCache.get(key))?.blob;
-export const listBooks = (userId: string) => db.books.where('userId').equals(userId).toArray();
+/** Library lists only metadata — original file Blobs are loaded on open (openBook fetches the full record). */
+export async function listBooks(userId: string): Promise<Book[]> {
+  const rows = await db.books.where('userId').equals(userId).toArray();
+  return rows.map(({ file: _file, ...rest }) => rest as Book);
+}

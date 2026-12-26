@@ -104,8 +104,10 @@ export async function hashFile(f: File): Promise<string> {
   const h = await crypto.subtle.digest('SHA-1', buf);
   return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
 }
-export function cacheKey(text: string, voice: string, lang: string, model = 'bulbul:v4-flash'): string {
-  let h = 5381; const s = `${text}|${voice}|${lang}|${model}`;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return 'tts-' + (h >>> 0).toString(36) + '-' + text.length;
+/** SHA-1 audio-cache key (replaces 32-bit djb2 — a wrong-audio collision would
+ *  break "highlight matches speech"; §7). Async: uses crypto.subtle. */
+export async function cacheKey(text: string, voice: string, lang: string, model = 'bulbul:v4-flash'): Promise<string> {
+  const s = `${text}|${voice}|${lang}|${model}`;
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s));
+  return 'tts-' + [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 32) + '-' + text.length;
 }

@@ -1,5 +1,5 @@
 import { getUser, errJson } from '@/lib/server/auth';
-import { stateFor, longestStreak, unlocksFor } from '@/lib/server/state';
+import { stateFor, longestStreak, unlocksFor, loadPersistedState, persistActivity } from '@/lib/server/state';
 
 export const runtime = 'nodejs';
 
@@ -25,6 +25,7 @@ export async function POST(req: Request) {
     const seconds = Math.min(3600, Math.max(0, Number(body.seconds) || 0));
     const sectionId = typeof body.sectionId === 'string' ? body.sectionId.slice(0, 120) : '';
     const today = new Date().toISOString().slice(0, 10);
+    await loadPersistedState(user.id); // B-02: rehydrate from Supabase when configured
     const s = stateFor(user.id);
     if (body.dailyGoalMin) s.goalMin = body.dailyGoalMin;
     const before = unlocksFor(s);
@@ -42,15 +43,18 @@ export async function POST(req: Request) {
     const mins = credited / 60;
     s.totalMinutes += mins;
     s.days[today] = (s.days[today] || 0) + mins;
+    let recallNow = 0;
     if (body.recallCorrect) {
       const rKey = `${user.id}:${today}`;
       const already = recallCredited.get(rKey) || 0;
       const credit = Math.min(body.recallCorrect, Math.max(0, RECALL_DAILY_CAP - already));
       recallCredited.set(rKey, already + credit);
       s.recallCorrect += credit;
+      recallNow = credit;
     }
 
     const unlocks = unlocksFor(s);
+    await persistActivity(user.id, today, s, unlocks.filter(u => !before.includes(u)), recallNow);
     return Response.json({
       creditedSeconds: Math.round(credited), totalMinutes: Math.floor(s.totalMinutes * 10) / 10,
       streak: longestStreak(s.days, s.goalMin || 5), unlocks,

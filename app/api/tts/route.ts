@@ -1,5 +1,5 @@
 import { getUser, errJson, HttpError, sarvamConfigured } from '@/lib/server/auth';
-import { reserveChars, releaseChars } from '@/lib/server/metering';
+import { reserveChars, releaseChars, commitUsage } from '@/lib/server/metering';
 import { stateFor, unlocksFor } from '@/lib/server/state';
 import { sarvamTts } from '@/lib/server/sarvam';
 import { VOICES } from '@/lib/voices';
@@ -27,6 +27,7 @@ export async function POST(req: Request) {
     try {
       const audio = await sarvamTts(text, voicePreset, lang);
       billed = true;
+      await commitUsage(user.id);
       return Response.json({ audio, chars: text.length, remainingCharsToday: res.remainingChars });
     } catch {
       releaseChars(user.id, text.length, billed);

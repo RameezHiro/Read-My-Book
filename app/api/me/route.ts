@@ -1,6 +1,6 @@
 import { getUser, errJson, supabaseAdmin } from '@/lib/server/auth';
 import { allowance } from '@/lib/server/metering';
-import { stateFor, deleteState, unlocksFor, sanitizePrefs } from '@/lib/server/state';
+import { stateFor, deleteState, unlocksFor, sanitizePrefs, loadPersistedState } from '@/lib/server/state';
 
 export const runtime = 'nodejs';
 
@@ -22,6 +22,7 @@ export async function GET(req: Request) {
       ]);
       prefs = { profile: p, preferences: pr };
     }
+    await loadPersistedState(user.id); // B-02
     const s = stateFor(user.id);
     return Response.json({ user, preferences: prefs, allowance: allowance(user.id), unlocks: unlocksFor(s), state: s });
   } catch (e) { return errJson(e); }
@@ -47,9 +48,12 @@ export async function DELETE(req: Request) {
     const user = await getUser(req);
     const sb = supabaseAdmin();
     if (sb && !user.guest) {
-      await sb.from('profiles').delete().eq('id', user.id);
-      await sb.from('preferences').delete().eq('user_id', user.id);
-      await sb.from('usage_ledger').delete().eq('user_id', user.id);
+      // B-05: remove every server row for this user, then the auth user itself.
+      for (const t of ['daily_activity', 'unlocks', 'recall_attempts', 'usage_ledger', 'preferences'] as const) {
+        await sb.from(t).delete().eq('user_id', user.id).then(() => {}, () => {});
+      }
+      await sb.from('profiles').delete().eq('id', user.id).then(() => {}, () => {});
+      await sb.auth.admin.deleteUser(user.id).then(() => {}, () => {});
     }
     deleteState(user.id); memPrefs.delete(user.id);
     return Response.json({ ok: true });

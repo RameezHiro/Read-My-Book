@@ -63,6 +63,7 @@ export default function Page() {
   const [playing, setPlaying] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const prefsRef = useRef(prefs); prefsRef.current = prefs; // stable read inside player callbacks
+  const userIdRef = useRef('guest'); // B-09: per-user storage keys follow the signed-in user
   const [stats, setStats] = useState<Stats>(emptyStats);
   const [toast, setToast] = useState('');
   const [uploadState, setUploadState] = useState<{ text: string; ratio: number } | null>(null);
@@ -79,6 +80,7 @@ export default function Page() {
   const [userEmail, setUserEmail] = useState('');
   const [toastKind, setToastKind] = useState<'info' | 'error'>('info');
   const [preparing, setPreparing] = useState(false);
+  const [srAnnounce, setSrAnnounce] = useState(''); // §6: polite SR announcements of sentence changes
   const [playerExpanded, setPlayerExpanded] = useState(false); // mobile: secondary controls collapsed by default
   const [failedSent, setFailedSent] = useState(-1);
   const [voiceMode, setVoiceMode] = useState<'sarvam' | 'basic'>('basic');
@@ -119,8 +121,13 @@ export default function Page() {
     if (kind === 'info') toastT.current = setTimeout(() => setToast(''), 4000);
   }, []);
 
-  const persistStats = useCallback((s: Stats, goal?: number) => { setStats(s); try { localStorage.setItem('readora-stats', JSON.stringify(s)); } catch {} }, []);
-  const persistPrefs = useCallback((p: Prefs) => { setPrefs(p); try { localStorage.setItem('readora-prefs', JSON.stringify(p)); } catch {} }, []);
+  // B-09: prefs/stats keyed by user so a second account on this device doesn't inherit the first's.
+  const persistStats = useCallback((s: Stats, goal?: number) => { setStats(s); try { localStorage.setItem(`readora-stats:${userIdRef.current}`, JSON.stringify(s)); } catch {} }, []);
+  const persistPrefs = useCallback((p: Prefs) => { setPrefs(p); try { localStorage.setItem(`readora-prefs:${userIdRef.current}`, JSON.stringify(p)); } catch {} }, []);
+  const loadUserLocal = useCallback((uid: string) => {
+    try { const p = JSON.parse(localStorage.getItem(`readora-prefs:${uid}`) || 'null'); if (p) setPrefs({ ...DEFAULT_PREFS, ...p }); } catch {}
+    try { const s = JSON.parse(localStorage.getItem(`readora-stats:${uid}`) || 'null'); if (s) setStats({ ...emptyStats(), ...s }); } catch {}
+  }, []);
 
   // Settings apply immediately on change — no Save button, no extra clicks.
   const applyPrefs = (patch: Partial<Prefs>) => {
@@ -145,23 +152,66 @@ export default function Page() {
     return '';
   };
 
-  const refreshBooks = useCallback(async (uidv: string) => { setBooks(await listBooks(uidv)); }, []);
+  const booksRef = useRef<Book[]>([]);
+  const refreshBooks = useCallback(async (uidv: string) => { const rows = await listBooks(uidv); booksRef.current = rows; setBooks(rows); }, []);
+
+  // D-18: hash routing — view/book in the URL so Back, refresh and deep links work.
+  const syncHash = useCallback((v: View, bookId?: string) => {
+    const h = v === 'reader' && bookId ? `#/read/${bookId}` : v === 'landing' || v === 'home' ? '#/' : `#/${v}`;
+    try { history.replaceState(null, '', h); } catch {}
+  }, []);
+  const applyHash = useCallback(async () => {
+    const m = location.hash.match(/^#\/read\/(.+)$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      const found = id === 'sample' ? sampleBook() : booksRef.current.find(b => b.id === id);
+      if (found) { void openBook(found); return; }
+    }
+    const v = location.hash.replace('#/', '').split('/')[0];
+    if ((['landing', 'home', 'library', 'achievements', 'rewards', 'settings'] as View[]).includes(v as View)) setView(v as View);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const onPop = () => void applyHash();
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [applyHash]);
 
   // init: prefs/stats, session, books, allowance probe
   useEffect(() => {
-    try { const p = JSON.parse(localStorage.getItem('readora-prefs') || 'null'); if (p) setPrefs({ ...DEFAULT_PREFS, ...p }); } catch {}
-    try { const s = JSON.parse(localStorage.getItem('readora-stats') || 'null'); if (s) setStats({ ...emptyStats(), ...s }); } catch {}
+    // Legacy unkeyed keys migrate to the guest bucket on first load.
+    try {
+      for (const k of ['prefs', 'stats'] as const) {
+        const legacy = localStorage.getItem(`readora-${k}`);
+        if (legacy && !localStorage.getItem(`readora-${k}:guest`)) localStorage.setItem(`readora-${k}:guest`, legacy);
+      }
+    } catch {}
+    loadUserLocal('guest');
     setPrefsLoaded(true);
     (async () => {
       const sb = browserSupabase();
+      let resolvedUid = 'guest';
       if (sb) {
         const { data } = await sb.auth.getSession();
-        if (data.session?.user) { setUserId(data.session.user.id); setUserEmail(data.session.user.email || ''); }
+        if (data.session?.user) {
+          resolvedUid = data.session.user.id;
+          userIdRef.current = resolvedUid; setUserId(resolvedUid); setUserEmail(data.session.user.email || '');
+          loadUserLocal(resolvedUid);
+        }
         sb.auth.onAuthStateChange((_e, session) => {
-          if (session?.user) { setUserId(session.user.id); setUserEmail(session.user.email || ''); void refreshBooks(session.user.id); }
+          if (session?.user) {
+            userIdRef.current = session.user.id; setUserId(session.user.id); setUserEmail(session.user.email || '');
+            loadUserLocal(session.user.id);
+            void refreshBooks(session.user.id);
+          } else {
+            userIdRef.current = 'guest'; setUserId('guest'); setUserEmail('');
+            loadUserLocal('guest');
+            void refreshBooks('guest');
+          }
         });
       }
-      await refreshBooks(userId);
+      await refreshBooks(resolvedUid); // B-09: not the stale 'guest' state closure
+      if (location.hash.startsWith('#/read/')) void applyHash(); // D-18: deep link into a book
       try {
         const r = await api('/api/me'); const d = await r.json();
         if (d.allowance) setAllowance(`about ${d.allowance.remainingMinutes} minutes of character voice left today`);
@@ -178,6 +228,16 @@ export default function Page() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // §6: return focus to the trigger when a modal closes.
+  const lastFocusRef = useRef<Element | null>(null);
+  useEffect(() => {
+    if ((recallQs || showOnboarding) && !lastFocusRef.current) lastFocusRef.current = document.activeElement;
+    if (!recallQs && !showOnboarding && lastFocusRef.current) {
+      (lastFocusRef.current as HTMLElement | null)?.focus?.();
+      lastFocusRef.current = null;
+    }
+  }, [recallQs, showOnboarding]);
 
   // First visit: landing first (design.md 10.1); onboarding after entering the app.
   useEffect(() => { if (prefsLoaded && !prefs.onboardingDone && view === 'home' && !landingSeenRef.current) { landingSeenRef.current = true; setView('landing'); } }, [prefsLoaded, prefs.onboardingDone, view]);
@@ -207,6 +267,11 @@ export default function Page() {
   useEffect(() => { if (!unlockToast) return; const t = setTimeout(() => setUnlockToast(null), 10000); return () => clearTimeout(t); }, [unlockToast]);
 
   const googleSignIn = async () => {
+    // B-09: common sign-in failure states (design §5).
+    if (!navigator.onLine) { showToast("You're offline. Connect to sign in.", 'error'); return; }
+    if (/Instagram|FBAN|FBAV|MicroMessenger|Line\//i.test(navigator.userAgent)) {
+      showToast('Open this page in Chrome or Safari to sign in — in-app browsers often block Google sign-in.', 'error'); return;
+    }
     const sb = browserSupabase();
     if (!sb) { showToast('Google sign-in is not configured yet — continuing as guest (books stay on this device).'); return; }
     // New Supabase gateway requires ?apikey= on the OAuth authorize redirect
@@ -251,6 +316,7 @@ export default function Page() {
       } }
     void savePos(book, ci, si);
     const sents = book.chapters[ci]?.sentences || [];
+    setSrAnnounce(sents.length ? `${book.chapters[ci]?.title || 'Chapter'}, sentence ${Math.min(si + 1, sents.length)} of ${sents.length}` : '');
     if (si >= sents.length) { setPreparing(false); setPlaying(false); finishChapter(book, ci); return; }
     const voice = voiceById(prefs.voice);
     const sent = sents[si];
@@ -437,7 +503,9 @@ export default function Page() {
   };
 
   /* ---------- books ---------- */
-  const openBook = (book: Book) => {
+  const openBook = async (bookInput: Book) => {
+    // Library lists carry metadata only (no file Blob) — load the full record for OCR/reading.
+    const book = bookInput.id === 'sample' ? bookInput : ((await db.books.get(bookInput.id).catch(() => null)) || bookInput);
     stop();
     setHasStarted(false); setFailedSent(-1); userScrolledRef.current = false; setUserScrolled(false);
     setCurrent(book);
@@ -448,7 +516,7 @@ export default function Page() {
       if (row && row.updatedAt >= (book.lastOpened || 0)) { setChapterIdx(row.chapter); setSentIdx(row.sentence); }
     }).catch(() => {});
     if (book.id !== 'sample') { book.lastOpened = Date.now(); void db.books.put(book).catch(() => {}); }
-    setView('reader'); window.scrollTo(0, 0);
+    setView('reader'); syncHash('reader', book.id); window.scrollTo(0, 0);
   };
 
   const handleFile = async (file: File | undefined) => {
@@ -550,7 +618,7 @@ export default function Page() {
   const continueBook = [...books].sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0))[0];
   const nextVoice = VOICES.find(v => !unlocked(v.id));
 
-  const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); };
+  const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); syncHash(v); };
 
   const previewVoice = (vId: string, select = true) => {
     if (!unlocked(vId)) { showToast(`Locked — ${voiceById(vId).short}: ${unlockLabel(vId)}.`); return; }
@@ -627,6 +695,7 @@ export default function Page() {
 
       <main id="main" tabIndex={-1}>
         <header className="topbar">
+          <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
           <div className="brand mobile-brand"><span aria-hidden="true"><Icon name="book" size={20} /></span> {APP_NAME}</div>
           <div className="top-actions">
             <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
@@ -852,7 +921,7 @@ export default function Page() {
             <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
             <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
             {supabaseConfigured()
-              ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); setUserId('guest'); setUserEmail(''); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
+              ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setUserEmail(''); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
               : <button className="btn secondary" type="button" onClick={googleSignIn}>Continue with Google</button>}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
             {!showDelete
@@ -982,6 +1051,7 @@ export default function Page() {
         </button>
       )}
 
+      <span className="sr-only" aria-live="polite">{srAnnounce}</span>
       {toast && <div className="toast" role={toastKind === 'error' ? 'alert' : 'status'}>{toast}{toastKind === 'error' && <button className="toast-x" aria-label="Dismiss" onClick={() => setToast('')}>×</button>}</div>}
     </div>
   );

@@ -23,7 +23,7 @@ export interface TtsResult { blob: Blob | null; status: number; message?: string
 /** Fetch (or reuse cached) Sarvam audio for one sentence. Replays are free (plan.md 10.1.6).
  *  Returns the HTTP status so the UI can explain caps/session expiry instead of failing silently. */
 export async function fetchTts(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<TtsResult> {
-  const key = cacheKey(text, voice.id, lang);
+  const key = await cacheKey(text, voice.id, lang);
   const cached = await getAudio(key);
   if (cached) return { blob: cached, status: 200 };
   // Probe-once: if the server has no Sarvam key (503), don't re-POST (and spam

@@ -43,6 +43,16 @@ export async function reserveChars(userId: string, chars: number): Promise<Reser
   return { ok: true, remainingChars: PER_USER_DAILY_CHARS - b.chars };
 }
 
+/** B-02: flip the newest reserved ledger row for this user to committed (best-effort). */
+export async function commitUsage(userId: string) {
+  const sb = supabaseAdmin();
+  if (!sb || userId === 'guest') return;
+  try {
+    const { data } = await sb.from('usage_ledger').select('id').eq('user_id', userId).eq('kind', 'tts').eq('status', 'reserved').order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (data?.id) await sb.from('usage_ledger').update({ status: 'committed' }).eq('id', data.id);
+  } catch { /* best-effort */ }
+}
+
 export function releaseChars(userId: string, chars: number, billed: boolean) {
   if (billed) return; // already received by Sarvam — counts as spent (plan.md 10.2)
   const b = bucketFor(userId); b.chars = Math.max(0, b.chars - chars);
