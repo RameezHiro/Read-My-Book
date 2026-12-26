@@ -21,13 +21,42 @@ export default function AuthCallbackPage() {
         return;
       }
 
-      const { error } = await sb.auth.exchangeCodeForSession(code);
+      // A Strict Mode remount or duplicate callback navigation must not reuse
+      // or exchange the same authorization code twice.
+      const guardKey = `readora-oauth-code:${code}`;
+      if (sessionStorage.getItem(guardKey)) {
+        const { data: existing } = await sb.auth.getSession();
+        if (existing.session) {
+          window.location.replace('/#/');
+          return;
+        }
+      }
+      sessionStorage.setItem(guardKey, 'processing');
+
+      const { data, error } = await sb.auth.exchangeCodeForSession(code);
       if (cancelled) return;
       if (error) {
+        sessionStorage.removeItem(guardKey);
         window.location.replace('/#/?auth_error=exchange_failed');
         return;
       }
 
+      if (!data.session) {
+        sessionStorage.removeItem(guardKey);
+        window.location.replace('/#/?auth_error=session_missing');
+        return;
+      }
+
+      // Verify the exchanged session server-side through Supabase Auth before
+      // removing callback parameters or treating the login as successful.
+      const { data: userData, error: userError } = await sb.auth.getUser(data.session.access_token);
+      if (userError || !userData.user) {
+        sessionStorage.removeItem(guardKey);
+        window.location.replace('/#/?auth_error=user_failed');
+        return;
+      }
+
+      sessionStorage.removeItem(guardKey);
       window.location.replace('/#/');
     })().catch(() => {
       if (!cancelled) window.location.replace('/#/?auth_error=exchange_failed');

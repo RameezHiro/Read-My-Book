@@ -8,11 +8,29 @@ export interface AuthIdentity {
 }
 
 let client: SupabaseClient | null = null;
-export const supabaseConfigured = () => !!process.env.NEXT_PUBLIC_SUPABASE_URL && !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+export function normalizedSupabaseUrl(): string {
+  const raw = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    url.pathname = url.pathname
+      .replace(/\/rest\/v1\/?$/i, '')
+      .replace(/\/auth\/v1\/?$/i, '')
+      .replace(/\/storage\/v1\/?$/i, '');
+    url.search = '';
+    url.hash = '';
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export const supabaseConfigured = () => !!normalizedSupabaseUrl() && !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 export function browserSupabase(): SupabaseClient | null {
   if (!supabaseConfigured()) return null;
-  client ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+  client ??= createClient(normalizedSupabaseUrl(), process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,

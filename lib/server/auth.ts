@@ -2,13 +2,29 @@ import { createClient } from '@supabase/supabase-js';
 
 export interface AuthedUser { id: string; email?: string; guest: boolean; }
 
+function normalizedSupabaseUrl(raw: string | undefined): string {
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    url.pathname = url.pathname
+      .replace(/\/rest\/v1\/?$/i, '')
+      .replace(/\/auth\/v1\/?$/i, '')
+      .replace(/\/storage\/v1\/?$/i, '');
+    url.search = '';
+    url.hash = '';
+    return url.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Auth (plan.md 4): Supabase Google OAuth when env is configured — paid routes
  * then require a valid Bearer access token (verified server-side). Without
  * Supabase env this is a single local "guest" demo user; never claim otherwise.
  */
 export async function getUser(req: Request): Promise<AuthedUser> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = normalizedSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (url && key) {
     const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -27,7 +43,7 @@ export const errJson = (e: unknown) =>
     : Response.json({ code: 'UPSTREAM_FAILED', message: 'Something went wrong. Retry.' }, { status: 500 });
 
 export function supabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = normalizedSupabaseUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   return createClient(url, key, { auth: { persistSession: false } });

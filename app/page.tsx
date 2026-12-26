@@ -208,13 +208,11 @@ export default function Page() {
     loadUserLocal('guest');
     setPrefsLoaded(true);
     (async () => {
-      const authError = new URL(window.location.href).searchParams.get('auth_error');
-      if (authError) showToast('Google sign-in could not be completed. Please try again.', 'error');
       const sb = browserSupabase();
       let resolvedUid = 'guest';
       if (sb) {
-        // Let supabase-js consume implicit OAuth parameters and establish the
-        // session first. It removes the access_token fragment itself.
+        // Supabase has already established PKCE state by this point. Restore the
+        // persisted browser session before subscribing to auth changes.
         const initialIdentity = await restoreBrowserSession();
         if (initialIdentity) {
           resolvedUid = initialIdentity.id;
@@ -222,6 +220,17 @@ export default function Page() {
           setUserId(resolvedUid);
           setAuthIdentityState(initialIdentity);
           loadUserLocal(resolvedUid);
+
+          // Callback reached the app successfully; remove stale error/query
+          // parameters without touching the hash-based view routing.
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('auth_error')) {
+            url.searchParams.delete('auth_error');
+            history.replaceState(history.state, '', url.pathname + url.hash);
+          }
+        } else {
+          const authError = new URL(window.location.href).searchParams.get('auth_error');
+          if (authError) showToast('Google sign-in could not be completed. Please try again.', 'error');
         }
         const { data: authSubscription } = sb.auth.onAuthStateChange((_event, session) => {
           const identity = authIdentity(session?.user);
