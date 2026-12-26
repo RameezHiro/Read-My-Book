@@ -36,6 +36,19 @@ const PATHS: Record<Exclude<IconName, 'play' | 'pause'>, React.ReactNode> = {
   expand: <><path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8" /><path d="M3 16.2V21m0 0h4.8M3 21l6-6" /><path d="M21 7.8V3m0 0h-4.8M21 3l-6 6" /><path d="M3 7.8V3m0 0h4.8M3 3l6 6" /></>,
 };
 
+// Official multi-colour Google "G" logo (Google brand asset, 18×18 viewBox).
+// Kept separate from the stroke icon set: this one is fill-based and brand-coloured.
+export function GoogleG({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" aria-hidden="true" focusable="false" style={{ display: 'block', flex: 'none' }}>
+      <path fill="#4285F4" d="M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4814h4.8436a4.1409 4.1409 0 0 1-1.7966 2.7168v2.2587h2.9084c1.7007-1.5668 2.6842-3.8741 2.6842-6.616z" />
+      <path fill="#34A853" d="M9 18c2.4327 0 4.4727-.8059 5.96-2.1913l-2.9084-2.2587c-.8059.54-1.8368.859-3.0516.859-2.344 0-4.3282-1.5832-5.035-3.7104H.9573v2.3318A9 9 0 0 0 9 18z" />
+      <path fill="#FBBC05" d="M3.965 10.6986a5.4114 5.4114 0 0 1 0-3.3972V5.0068H.9573a9 9 0 0 0 0 7.9864l3.0077-2.2946z" />
+      <path fill="#EA4335" d="M9 3.5773c1.3214 0 2.5077.4545 3.44 1.3459l2.5723-2.5723C13.4632.9585 11.4259 0 9 0A9 9 0 0 0 .9573 5.0068l3.0077 2.2946C4.6718 5.2114 6.656 3.5773 9 3.5773z" />
+    </svg>
+  );
+}
+
 export default function Icon({ name, size = 18, strokeWidth = 1.75 }: { name: IconName; size?: number; strokeWidth?: number }) {
   if (name === 'play')
     return <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: '-0.2em' }}><polygon points="6 3 20 12 6 21 6 3" /></svg>;
