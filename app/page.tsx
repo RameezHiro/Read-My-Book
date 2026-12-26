@@ -266,9 +266,10 @@ export default function Page() {
     }
   }, [recallQs, showOnboarding]);
 
-  // First visit: landing first (design.md 10.1); onboarding after entering the app.
-  useEffect(() => { if (prefsLoaded && !prefs.onboardingDone && view === 'home' && !landingSeenRef.current) { landingSeenRef.current = true; setView('landing'); } }, [prefsLoaded, prefs.onboardingDone, view]);
-  useEffect(() => { if (prefs.onboardingDone === false && view === 'home' && landingSeenRef.current) { const t = setTimeout(() => setShowOnboarding(true), 600); return () => clearTimeout(t); } }, [prefs.onboardingDone, view]);
+  // Returning and first-time users enter the dashboard (design.md screenshot 2).
+  // The onboarding modal is shown after entering the app, not by replacing the
+  // dashboard shell with a separate full-screen landing view.
+  useEffect(() => { if (prefsLoaded && prefs.onboardingDone === false && view === 'home') { const t = setTimeout(() => setShowOnboarding(true), 600); return () => clearTimeout(t); } }, [prefsLoaded, prefs.onboardingDone, view]);
   useEffect(() => { document.documentElement.style.setProperty('--read-scale', String(prefs.textScale)); }, [prefs.textScale]);
   useEffect(() => { document.documentElement.style.setProperty('--read-font', prefs.readingFont === 'sans' ? '"Atkinson Hyperlegible", "Noto Serif Devanagari", system-ui, sans-serif' : '"Source Serif 4", "Noto Serif Devanagari", Georgia, serif'); }, [prefs.readingFont]);
   useEffect(() => { document.documentElement.dataset.motion = prefs.reduceMotion ? 'reduced' : 'full'; }, [prefs.reduceMotion]);
