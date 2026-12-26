@@ -1,19 +1,30 @@
 import { VOICES } from '../voices';
 
 // Shared server state helpers (kept out of route files — Next forbids extra exports there).
-export interface MeState { totalMinutes: number; recallCorrect: number; days: Record<string, number>; }
+export interface MeState { totalMinutes: number; recallCorrect: number; days: Record<string, number>; goalMin: number; }
 const memState = new Map<string, MeState>();
 export function stateFor(userId: string): MeState {
   let s = memState.get(userId);
-  if (!s) { s = { totalMinutes: 0, recallCorrect: 0, days: {} }; memState.set(userId, s); }
+  if (!s) { s = { totalMinutes: 0, recallCorrect: 0, days: {}, goalMin: 5 }; memState.set(userId, s); }
   return s;
 }
 export function deleteState(userId: string) { memState.delete(userId); }
-export function longestStreak(days: Record<string, number>) {
-  let best = 0, cur = 0, prev: Date | null = null;
-  for (const k of Object.keys(days).sort()) {
+/**
+ * E-02: a streak day only counts when the daily goal was met (minutes >= goalMin).
+ * One missed day is bridged by a freeze, usable again 7+ days after its last use.
+ */
+export function longestStreak(days: Record<string, number>, goalMin = 5) {
+  const qualified = Object.keys(days).filter(k => (days[k] || 0) >= goalMin).sort();
+  let best = 0, cur = 0, prev: Date | null = null, lastFreeze = -Infinity;
+  for (const k of qualified) {
     const d = new Date(k + 'T00:00:00');
-    cur = prev && (d.getTime() - prev.getTime()) / 864e5 === 1 ? cur + 1 : 1;
+    if (!prev) cur = 1;
+    else {
+      const gap = (d.getTime() - prev.getTime()) / 864e5;
+      if (gap === 1) cur += 1;
+      else if (gap === 2 && d.getTime() - lastFreeze >= 7 * 864e5) { cur += 1; lastFreeze = d.getTime(); }
+      else cur = 1;
+    }
     best = Math.max(best, cur); prev = d;
   }
   return best;
@@ -35,6 +46,6 @@ export function sanitizePrefs(body: any): Record<string, unknown> {
 export function unlocksFor(s: MeState) {
   return VOICES.filter(v =>
     (!v.unlockMin || s.totalMinutes >= v.unlockMin) &&
-    (!v.unlockDays || longestStreak(s.days) >= v.unlockDays) &&
+    (!v.unlockDays || longestStreak(s.days, s.goalMin || 5) >= v.unlockDays) &&
     (!v.minRecall || s.recallCorrect >= v.minRecall)).map(v => v.id);
 }

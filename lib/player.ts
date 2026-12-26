@@ -20,8 +20,12 @@ export async function fetchTts(userId: string, text: string, voice: VoicePreset,
   const key = cacheKey(text, voice.id, lang);
   const cached = await getAudio(key);
   if (cached) return { blob: cached, status: 200 };
+  // Probe-once: if the server has no Sarvam key (503), don't re-POST (and spam
+  // the console/network tab) for every sentence this session — Basic voice covers it.
+  try { if (sessionStorage.getItem('readora-tts-unavailable') === '1') return { blob: null, status: 503 }; } catch {}
   try {
     const r = await api('/api/tts', { method: 'POST', headers: demo ? { 'x-demo-voices': '1' } : {}, body: JSON.stringify({ text, voicePreset: voice.id, lang }) });
+    if (r.status === 503) { try { sessionStorage.setItem('readora-tts-unavailable', '1'); } catch {} }
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       return { blob: null, status: r.status, message: typeof d?.message === 'string' ? d.message : undefined };

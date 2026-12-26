@@ -20,10 +20,13 @@ export async function POST(req: Request) {
       return Response.json({ code: 'TOO_LONG', message: 'Invalid seconds.' }, { status: 400 });
     if (body.recallCorrect !== undefined && (!Number.isInteger(body.recallCorrect) || body.recallCorrect < 0 || body.recallCorrect > 3))
       return Response.json({ code: 'TOO_LONG', message: 'Invalid recallCorrect.' }, { status: 400 });
+    if (body.dailyGoalMin !== undefined && (!Number.isInteger(body.dailyGoalMin) || body.dailyGoalMin < 1 || body.dailyGoalMin > 120))
+      return Response.json({ code: 'TOO_LONG', message: 'Invalid dailyGoalMin.' }, { status: 400 });
     const seconds = Math.min(3600, Math.max(0, Number(body.seconds) || 0));
     const sectionId = typeof body.sectionId === 'string' ? body.sectionId.slice(0, 120) : '';
     const today = new Date().toISOString().slice(0, 10);
     const s = stateFor(user.id);
+    if (body.dailyGoalMin) s.goalMin = body.dailyGoalMin;
     const before = unlocksFor(s);
 
     const now = Date.now();
@@ -50,7 +53,7 @@ export async function POST(req: Request) {
     const unlocks = unlocksFor(s);
     return Response.json({
       creditedSeconds: Math.round(credited), totalMinutes: Math.floor(s.totalMinutes * 10) / 10,
-      streak: longestStreak(s.days), unlocks,
+      streak: longestStreak(s.days, s.goalMin || 5), unlocks,
       newUnlocks: unlocks.filter(u => !before.includes(u)),
     });
   } catch (e) { return errJson(e); }

@@ -70,7 +70,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   either way a whole chapter can vanish with no error. Also corrupt/non-EPUB zip
   reports “This book is copy protected” (wrong message).
 
-### F-06 · File-type validation is extension-only — OPEN
+### F-06 · File-type validation is extension-only — FIXED
+- **FIXED 26 Dec (batch):** content sniffing before extraction — magic bytes for PDF/ZIP(images)/DOCX/EPUB, strict UTF-8 + control-char sanity for TXT; binary renamed `.txt` rejected. Tests in `tests/economy.test.ts`.
 - **P2.** A binary `.exe` renamed `.txt` is accepted and “read” as one garbage
   sentence (live). No content sniffing / decode sanity check. `.md` correctly rejected.
 
@@ -162,7 +163,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
 - **P2.** `npm audit --omit=dev`: **1 critical + 1 high** (next 14.2.5 / postcss).
   Upgrade path is a major Next bump — backend owner's call.
 
-### B-12 · Dead server/client plumbing
+### B-12 · Dead server/client plumbing — FIXED
+- **FIXED 26 Dec (batch, dedupe/positions):** uploads deduped by `fileHash` in preview-confirm (reopens existing book); `positions` table now read on book open. (`memActivity` stub remains harmless dead code.)
 - **P3.** `positions` table written but never read; `storageBytes()` was unused
   (now used by Settings UI, §9); `memActivity` unused; `fileHash` computed but never
   used for dedupe (same file uploads twice = two books); Dexie DB/version named
@@ -170,7 +172,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
 
 ## 3. Economy / habit-loop flaws (design-intent failures) — OPEN
 
-### E-01 · Minutes are credited by character count, not listened time
+### E-01 · Minutes are credited by character count, not listened time — FIXED
+- **FIXED 26 Dec (batch):** minutes credited from real elapsed playback time per sentence (capped vs. estimate), speed-aware; server still wall-clock caps.
 - **P1.** `markHeard` adds `chars/900*60` seconds per finished sentence: 1.5× speed
   over-credits ~50%, muted/background playback still counts (design §13.1/plan §13.1
   require actual playing time, volume > 0, replays once — replays-once is the only
@@ -178,13 +181,15 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   under-count). Sub-minute remainder (`secAccRef`) is not persisted — reload loses it.
   No 120-min/day cap (design §13.1) anywhere.
 
-### E-02 · Streak day counts at 1 minute — and even at 0
+### E-02 · Streak day counts at 1 minute — FIXED
+- **FIXED 26 Dec (batch):** streak day = daily goal met (`dailyGoalMin`, validated server-side); one missed day bridged by a freeze (reusable after 7+ days), client + server mirrored, unit-tested.
 - **P1.** Live API: first 60s credit → `days:{today:1}`, `streak:1`. Worse, any
   activity POST (incl. `seconds:0` recall posts) creates a `days[today]=0` entry and
   `longestStreak` counts keys, so a 0-minute day extends a streak. Design/plan:
   day counts at 5 min / at daily goal. No streak freeze/rest day (design note, plan §13.2).
 
-### E-03 · XP is farmable without listening
+### E-03 · XP is farmable without listening — FIXED
+- **FIXED 26 Dec (batch):** chapter XP (+100) once per chapter per book; recall check requires actually-heard sentences this session (no zero-listening farm), server caps 3/request + 30/day (B-03).
 - **P1.** Live: fresh profile → open sample → **Recall check button with zero
   listening** → answer by always clicking option 1 → `xp:60, recallCorrect:3,
   totalSentences:0` in one round, repeatable forever (also unlocks Sensei at 10).
@@ -194,7 +199,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   sentence ends: tap last sentence (5 s of audio) → +100, repeat → +100 again.
   Missing per design §13.2: daily-goal-met +50, book-finished +500.
 
-### E-04 · Finishing the whole sample book earns 0 minutes / no streak day
+### E-04 · Finishing the whole sample book earns 0 minutes / no streak day — FIXED
+- **FIXED 26 Dec (batch):** sample lengthened to >900 chars (>1 min listening) + real-time crediting (E-01), so finishing it credits minutes.
 - **P2.** Live playthrough (mock TTS): 7/7 sentences heard → `totalMinutes:0, days:{},
   xp:100` (chapter bonus only). The demo book can never start a streak or progress
   Mio (15 min) — judges' first loop under-rewards exactly what design §13 wants.
@@ -210,7 +216,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   Seven days (7-day streak) and Night owl (5 sessions after 10 PM) (design §13.4).
   Plan's P2 list differs again (First chapter, Perfect recall) — docs/code mismatch.
 
-### E-07 · Auto-recall after chapter end is unreliable (stale closure)
+### E-07 · Auto-recall after chapter end is unreliable (stale closure) — FIXED
+- **FIXED 26 Dec (batch):** `openRecallFor(book, ci)` takes explicit args (no stale state closure); chapter-end auto-recall uses the finished book/chapter directly.
 - **P2.** Live: “Try a sample” → play to end → no recall modal (toast says
   “Open a book first…” because `openRecall` closes over pre-`openBook` state).
   The reader-press-play path works. Needs refs or passing the book explicitly.

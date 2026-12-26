@@ -12,8 +12,8 @@ import { APP_NAME } from '@/lib/brand';
 import Icon from '@/components/icons';
 
 type View = 'landing' | 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
-interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; }
-const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {} });
+interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; }
+const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => fmtDate(new Date());
 const fmtTime = (s: number) => { s = Math.round(Math.max(0, s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -27,14 +27,29 @@ const ACH = [
   { id: 'finisher', icon: 'cap' as const, name: 'Finisher', rule: 'Finish a book', max: 1, prog: (s: Stats) => (s.finished ? 1 : 0) },
   { id: 'memory', icon: 'star' as const, name: 'Good Memory', rule: '10 recall answers correct', max: 10, prog: (s: Stats) => Math.min(s.recallCorrect, 10) },
 ];
-function longestStreak(days: Record<string, number>) {
-  let best = 0, cur = 0, prev: Date | null = null;
-  for (const k of Object.keys(days).sort()) { const d = new Date(k + 'T00:00:00'); cur = prev && (d.getTime() - prev.getTime()) / 864e5 === 1 ? cur + 1 : 1; best = Math.max(best, cur); prev = d; }
+/** E-02: streak days must meet the daily goal; one missed day can be bridged by a freeze (reusable after 7+ days). Mirrors lib/server/state.ts. */
+function longestStreak(days: Record<string, number>, goalMin = 5) {
+  const qualified = Object.keys(days).filter(k => (days[k] || 0) >= goalMin).sort();
+  let best = 0, cur = 0, prev: Date | null = null, lastFreeze = -Infinity;
+  for (const k of qualified) {
+    const d = new Date(k + 'T00:00:00');
+    if (!prev) cur = 1;
+    else { const gap = (d.getTime() - prev.getTime()) / 864e5; if (gap === 1) cur += 1; else if (gap === 2 && d.getTime() - lastFreeze >= 7 * 864e5) { cur += 1; lastFreeze = d.getTime(); } else cur = 1; }
+    best = Math.max(best, cur); prev = d;
+  }
   return best;
 }
-function currentStreak(days: Record<string, number>) {
-  let n = 0; const d = new Date(); if (!days[fmtDate(d)]) d.setDate(d.getDate() - 1);
-  while (days[fmtDate(d)]) { n++; d.setDate(d.getDate() - 1); } return n;
+function currentStreak(days: Record<string, number>, goalMin = 5) {
+  const qualifies = (d: Date) => (days[fmtDate(d)] || 0) >= goalMin;
+  let n = 0; const d = new Date(); if (!qualifies(d)) d.setDate(d.getDate() - 1);
+  let freezeUsed = false;
+  while (true) {
+    if (qualifies(d)) n++;
+    else if (!freezeUsed && n > 0) { freezeUsed = true; }
+    else break;
+    d.setDate(d.getDate() - 1);
+  }
+  return n;
 }
 
 export default function Page() {
@@ -45,6 +60,7 @@ export default function Page() {
   const [sentIdx, setSentIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  const prefsRef = useRef(prefs); prefsRef.current = prefs; // stable read inside player callbacks
   const [stats, setStats] = useState<Stats>(emptyStats);
   const [toast, setToast] = useState('');
   const [uploadState, setUploadState] = useState<{ text: string; ratio: number } | null>(null);
@@ -111,14 +127,14 @@ export default function Page() {
     const v = voiceById(vId);
     if (prefs.demo) return true;
     if (v.unlockMin) return stats.totalMinutes >= v.unlockMin;
-    if (v.unlockDays) return longestStreak(stats.days) >= v.unlockDays;
+    if (v.unlockDays) return longestStreak(stats.days, prefs.dailyGoalMin) >= v.unlockDays;
     if (v.minRecall) return stats.recallCorrect >= v.minRecall;
     return true;
   }, [prefs.demo, stats]);
   const unlockLabel = (vId: string) => {
     const v = voiceById(vId);
     if (v.unlockMin) return `${Math.floor(stats.totalMinutes)} of ${v.unlockMin} minutes`;
-    if (v.unlockDays) return `${longestStreak(stats.days)} of ${v.unlockDays}-day streak`;
+    if (v.unlockDays) return `${longestStreak(stats.days, prefs.dailyGoalMin)} of ${v.unlockDays}-day streak`;
     if (v.minRecall) return `${stats.recallCorrect} of ${v.minRecall} recall answers`;
     return '';
   };
@@ -146,7 +162,14 @@ export default function Page() {
         if (d.user?.id && d.user.id !== 'guest') setUserId(d.user.id);
       } catch {}
     })();
-    if ('speechSynthesis' in window) speechSynthesis.getVoices();
+    if ('speechSynthesis' in window) {
+      speechSynthesis.getVoices();
+      // Voices load async on some browsers — re-warm the list when they arrive
+      // so gender-matched preview/playback picking doesn't race an empty list.
+      const warm = () => speechSynthesis.getVoices();
+      speechSynthesis.addEventListener('voiceschanged', warm);
+      return () => speechSynthesis.removeEventListener('voiceschanged', warm);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -216,12 +239,15 @@ export default function Page() {
     if (!blob && tts.status === 429) showToast(tts.message || "You've used today's listening time. Already-played parts still work.", 'error');
     else if (!blob && tts.status === 401) showToast(tts.message || 'Session expired. Sign in again to use character voices.', 'error');
     if (!blob && !('speechSynthesis' in window)) { setFailedSent(si); setPlaying(false); showToast("Couldn't voice this sentence. Retry.", 'error'); return; }
+    const speakStartedAt = Date.now(); // E-01: credit real playback time, not char estimate
     handleRef.current = speakSentence({
       blob, text: sent.text, voice, speed: prefs.speed, lang: sent.lang,
       onEnd: () => {
         if (token !== tokenRef.current) return;
         handleRef.current = null;
-        markHeard(sent.text);
+        const estSec = sent.text.length / DUR_HINT * 60 / (prefsRef.current.speed || 1);
+        const playedSec = Math.min(Math.max(0, (Date.now() - speakStartedAt) / 1000), estSec * 1.6 + 3);
+        markHeard(sent.text, playedSec);
         setStats(prev => { const ns = { ...prev, totalSentences: prev.totalSentences + 1 }; persistStats(ns); return ns; });
         const next = si + 1;
         if (next >= sents.length) { setPlaying(false); setSentIdx(next); finishChapter(book, ci); void savePos(book, ci, next); }
@@ -231,17 +257,18 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefs.voice, prefs.speed, userId, stop, savePos]);
 
-  const markHeard = (text: string) => {
+  const markHeard = (text: string, playedSec?: number) => {
     const key = `${today()}:${text.slice(0, 80)}`;
     setStats(prev => {
       if (prev.heard[key]) return prev;
       const ns = { ...prev, heard: { ...prev.heard, [key]: 1 as const } };
-      secAccRef.current += Math.round(text.length / DUR_HINT * 60);
+      // E-01: real seconds actually played (falls back to char estimate if absent).
+      secAccRef.current += playedSec != null ? playedSec : Math.round(text.length / DUR_HINT * 60);
       if (secAccRef.current >= 60) {
         const mins = Math.floor(secAccRef.current / 60); secAccRef.current %= 60;
         ns.totalMinutes = prev.totalMinutes + mins; ns.xp = prev.xp + mins * 10;
         ns.days = { ...prev.days, [today()]: (prev.days[today()] || 0) + mins };
-        void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: mins * 60, sectionId: sectionHash(text) }) }).catch(() => {});
+        void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: mins * 60, sectionId: sectionHash(text), dailyGoalMin: prefsRef.current.dailyGoalMin }) }).catch(() => {});
       }
       persistStats(ns); return ns;
     });
@@ -249,9 +276,18 @@ export default function Page() {
   };
 
   const finishChapter = (book: Book, ci: number) => {
-    setStats(prev => { const ns = { ...prev, xp: prev.xp + 100, finished: prev.finished || ci >= book.chapters.length - 1 }; persistStats(ns); return ns; });
-    showToast(`Chapter finished · +100 XP${prefs.recallOn ? ' — try the Recall check!' : ''}`);
-    if (prefs.recallOn) setTimeout(() => void openRecall(), 800);
+    // E-03: +100 XP once per chapter per book — replays don't farm XP.
+    const xpKey = `${book.id}:${ci}`;
+    let firstTime = false;
+    setStats(prev => {
+      const chapterXp = { ...(prev.chapterXp || {}) };
+      firstTime = !chapterXp[xpKey];
+      if (firstTime) chapterXp[xpKey] = 1 as const;
+      const ns = { ...prev, chapterXp, xp: prev.xp + (firstTime ? 100 : 0), finished: prev.finished || ci >= book.chapters.length - 1 };
+      persistStats(ns); return ns;
+    });
+    showToast(`Chapter finished${firstTime ? ' · +100 XP' : ''}${prefsRef.current.recallOn ? ' — try the Recall check!' : ''}`);
+    if (prefsRef.current.recallOn) setTimeout(() => void openRecallFor(book, ci), 800);
   };
 
   const togglePlay = () => {
@@ -331,17 +367,23 @@ export default function Page() {
       return { q: sent.replace(new RegExp('\\b' + answer + '\\b', 'i'), '_____'), options: [answer, ...distractors].sort(() => Math.random() - 0.5), answer, sentence: sent };
     });
   };
-  const openRecall = async () => {
-    if (!current) { showToast('Open a book first, then take the recall check.'); return; }
-    const sents = (current.chapters[chapterIdx]?.sentences || []).map(s => s.text);
+  // E-07: explicit book/chapter args (no stale state closures) + E-03 gate:
+  // recall only opens for sentences actually heard this session.
+  const openRecallFor = async (book: Book, ci: number) => {
+    const heard = [...heardSessionRef.current].slice(-40);
+    if (!heard.length) { showToast('Listen to a few sentences first — then check what you remember.'); return; }
+    const sents = (book.chapters[ci]?.sentences || []).map(s => s.text);
     let qs: typeof recallQs = null;
     try {
-      const heard = [...heardSessionRef.current].slice(-40);
-      const r = await api('/api/recall', { method: 'POST', body: JSON.stringify({ sentences: heard.length ? heard : sents.slice(Math.max(0, sentIdx - 30), sentIdx + 1) }) });
+      const r = await api('/api/recall', { method: 'POST', body: JSON.stringify({ sentences: heard }) });
       if (r.ok) qs = (await r.json()).questions;
     } catch {}
-    setRecallQs(qs && qs.length ? qs : makeLocalRecall(sents));
+    setRecallQs(qs && qs.length ? qs : makeLocalRecall(heard.length ? heard : sents));
     setRecallIdx(0); setRecallScore(0);
+  };
+  const openRecall = async () => {
+    if (!current) { showToast('Open a book first, then take the recall check.'); return; }
+    return openRecallFor(current, chapterIdx);
   };
   const answerRecall = (opt: string, qAnswer: string) => {
     const correct = opt === qAnswer;
@@ -361,6 +403,10 @@ export default function Page() {
     setCurrent(book);
     const ci = book.pos?.chapter || 0, si = book.pos?.sentence || 0;
     setChapterIdx(ci); setSentIdx(si);
+    // B-12: positions table is the source of truth — apply it if newer than book.pos.
+    void db.positions.get(book.id).then(row => {
+      if (row && row.updatedAt >= (book.lastOpened || 0)) { setChapterIdx(row.chapter); setSentIdx(row.sentence); }
+    }).catch(() => {});
     if (book.id !== 'sample') { book.lastOpened = Date.now(); void db.books.put(book).catch(() => {}); }
     setView('reader'); window.scrollTo(0, 0);
   };
@@ -394,6 +440,16 @@ export default function Page() {
 
   const confirmPreview = async () => {
     if (!pendingBook) return;
+    // B-12: same file (same hash) is already in the library — reopen it, don't duplicate.
+    const existing = pendingBook.fileHash && pendingBook.fileHash !== 'sample'
+      ? books.find(b => b.fileHash === pendingBook.fileHash)
+      : undefined;
+    if (existing) {
+      setPendingBook(null); setUploadState(null);
+      showToast(`“${existing.title}” is already in your library.`);
+      openBook(existing);
+      return;
+    }
     const book = { ...pendingBook, title: pendingTitle.trim() || pendingBook.title };
     try { await db.books.put(book); } catch (e: any) {
       setUploadError(e?.name === 'QuotaExceededError' ? 'Your device is out of space. Delete a book to add this one.' : 'Could not save this book on this device.');
@@ -442,7 +498,7 @@ export default function Page() {
   const sentences = current?.chapters[chapterIdx]?.sentences || [];
   const totalChars = sentences.reduce((a, s) => a + s.text.length, 0);
   const doneChars = sentences.slice(0, sentIdx).reduce((a, s) => a + s.text.length, 0);
-  const streak = currentStreak(stats.days);
+  const streak = currentStreak(stats.days, prefs.dailyGoalMin);
   const sortedBooks = useMemo(() => [...books].sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title) : (b.lastOpened || 0) - (a.lastOpened || 0)), [books, sort]);
   const continueBook = [...books].sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0))[0];
   const nextVoice = VOICES.find(v => !unlocked(v.id));
@@ -835,7 +891,7 @@ export default function Page() {
           <form onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget); persistPrefs({ ...prefs, name: obName.trim() || String(fd.get('name') || prefs.name), voice: obVoice, dailyGoalMin: Number(fd.get('goal') || prefs.dailyGoalMin), onboardingDone: true }); setShowOnboarding(false); showToast('You’re all set. Try the sample chapter!'); }}>
             <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>What should we call you? <input name="name" type="text" value={obName || prefs.name} onChange={e => setObName(e.target.value)} autoFocus /></label>
             <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>Who should read to you?
-              <select aria-label="Voice" value={obVoice} onChange={e => setObVoice(e.target.value)}>{VOICES.slice(0, 2).map(v => <option key={v.id} value={v.id}>{v.name} — {v.desc}</option>)}</select></label>
+              <select aria-label="Voice" value={obVoice} onChange={e => setObVoice(e.target.value)}>{VOICES.slice(0, 2).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select><span className="muted">{voiceById(obVoice).desc}</span></label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
               <button type="button" className="btn secondary small" onClick={() => previewVoice(obVoice, false)}><Icon name="play" size={14} /> {previewingId === obVoice ? 'Playing preview…' : 'Preview voice'}</button>
               <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontWeight: 600 }}>Read each day

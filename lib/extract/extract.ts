@@ -125,8 +125,34 @@ export async function renderPdfPageJpeg(file: Blob, pageNum: number): Promise<Bl
   return new Promise(res => canvas.toBlob(b => res(b!), 'image/jpeg', 0.85));
 }
 
+/** F-06: content sniffing — don't trust the extension. Magic bytes for
+ *  PDF/zip/images; strict UTF-8 decode + control-char sanity for TXT. */
+export async function sniffFile(file: File): Promise<void> {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+  const starts = (bytes: number[]) => bytes.every((b, i) => head[i] === b);
+  if (isImage(file) || ext === 'jpg' || ext === 'jpeg') {
+    if (!(starts([0xff, 0xd8, 0xff]) || starts([0x89, 0x50, 0x4e, 0x47]))) throw new ExtractError('unsupported');
+    return;
+  }
+  if (ext === 'pdf') { if (!starts([0x25, 0x50, 0x44, 0x46])) throw new ExtractError('unsupported'); return; } // %PDF
+  if (ext === 'docx' || ext === 'epub') {
+    if (!(starts([0x50, 0x4b, 0x03, 0x04]) || starts([0x50, 0x4b, 0x05, 0x06]))) throw new ExtractError('unsupported'); // PK zip
+    return;
+  }
+  if (ext === 'txt') {
+    let text: string;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(head); }
+    catch { throw new ExtractError('unsupported'); } // binary renamed .txt
+    const controls = [...text].filter(c => { const n = c.charCodeAt(0); return n < 9 || (n > 13 && n < 32); }).length;
+    if (text.length && controls / text.length > 0.05) throw new ExtractError('unsupported');
+    if (text.includes('\u0000')) throw new ExtractError('unsupported');
+  }
+}
+
 export async function fileToBook(file: File, userId: string, onP: (p: Progress) => void): Promise<Book> {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
+  await sniffFile(file);
   const title = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'Untitled book';
   const base = { id: uid(), userId, title, fileHash: await hashFile(file), createdAt: Date.now(), lastOpened: Date.now(), file, chapters: [] as Book['chapters'] };
   if (isImage(file)) {
@@ -154,6 +180,16 @@ export function sampleBook(): Book {
     'And perhaps, in the end... that was enough.',
     'That evening, the rain tapped softly against the library window while she turned the last page.',
     'She closed the book gently, smiled, and whispered: tomorrow, another story.',
+    // E-04: second half keeps the sample over a minute of listening, so finishing
+    // it credits real minutes (the original 7 sentences earned 0).
+    'The next morning she woke before the sun, made tea, and carried her book to the window seat.',
+    'Outside, the city was loud and hurried, but inside her story everything moved at the pace of turning pages.',
+    'She met a traveller who collected lost letters, and a lighthouse keeper who feared the dark.',
+    'Each character carried something unfinished, and she found she was carrying those small unfinished things too.',
+    'By noon the tea had gone cold, and she did not mind at all.',
+    'Stories, she decided, were a kind of company — quiet, patient, and entirely her own.',
+    'And when the last page of that volume finally came, she sat for a while in the silence it left behind.',
+    'Then she reached for the next book on the shelf, and the small, brave habit began again.',
   ];
   return { id: 'sample', userId: 'guest', title: 'The Girl Who Read', format: 'sample', fileHash: 'sample', createdAt: 0, lastOpened: 0,
     chapters: [{ id: 's1', title: 'Chapter 1', order: 0, sentences: lines.map((text, i) => ({ id: 'ss' + i, text, lang: 'en-IN' as const, chars: text.length })) }] };
