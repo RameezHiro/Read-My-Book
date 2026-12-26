@@ -522,7 +522,6 @@ export default function Page() {
 
       <main id="main" tabIndex={-1}>
         <header className="topbar">
-          <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
           <div className="brand mobile-brand"><span aria-hidden="true"><Icon name="book" size={20} /></span> {APP_NAME}</div>
           <div className="top-actions">
             <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
@@ -822,7 +821,7 @@ export default function Page() {
       {navOpen && <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
 
       <nav className="bottom-nav" aria-label="Mobile">
-        {([['home', 'home', 'Home'], ['library', 'book', 'Library'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
+        {([['home', 'home', 'Home'], ['library', 'book', 'Library'], ['achievements', 'trophy', 'Achievements'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
           <button key={v} className={view === v ? 'active' : ''} onClick={() => show(v)}><Icon name={icon} size={20} /><span>{label}</span></button>
         ))}
       </nav>
