@@ -1,5 +1,6 @@
 import { getUser, errJson, HttpError, sarvamConfigured } from '@/lib/server/auth';
 import { reserveChars, releaseChars } from '@/lib/server/metering';
+import { stateFor, unlocksFor } from '@/lib/server/state';
 import { sarvamTts } from '@/lib/server/sarvam';
 import { VOICES } from '@/lib/voices';
 
@@ -10,13 +11,18 @@ export const runtime = 'nodejs';
 export async function POST(req: Request) {
   try {
     const user = await getUser(req);
-    if (!sarvamConfigured()) return Response.json({ code: 'UPSTREAM_FAILED', message: 'Sarvam not configured — use Basic voice' }, { status: 503 });
     const { text, voicePreset, lang = 'en-IN' } = await req.json().catch(() => ({}));
     if (!text || typeof text !== 'string') throw new HttpError(400, 'TOO_LONG', 'No text.');
     if (text.length > 600) throw new HttpError(400, 'TOO_LONG', 'Sentence too long.');
     if (!VOICES.some(v => v.id === voicePreset)) throw new HttpError(403, 'VOICE_LOCKED', 'Voice not available.');
+    // B-01: server decides unlocks (plan.md 13.3). Demo switch (Settings →
+    // "Preview all voices") sends x-demo-voices=1 — judges only, documented.
+    const demoVoices = req.headers.get('x-demo-voices') === '1';
+    if (!demoVoices && !unlocksFor(stateFor(user.id)).includes(voicePreset))
+      throw new HttpError(403, 'VOICE_LOCKED', 'That voice is locked — listen more to unlock it.');
+    if (!sarvamConfigured()) return Response.json({ code: 'UPSTREAM_FAILED', message: 'Sarvam not configured — use Basic voice' }, { status: 503 });
     const res = await reserveChars(user.id, text.length);
-    if (!res.ok) return Response.json({ code: res.code, message: res.message }, { status: 429 });
+    if (!res.ok) return Response.json({ code: res.code, message: res.message }, { status: res.code === 'TOO_LONG' ? 400 : 429 });
     let billed = false;
     try {
       const audio = await sarvamTts(text, voicePreset, lang);

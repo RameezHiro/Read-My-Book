@@ -5,8 +5,19 @@ describe('cleanText', () => {
   it('fixes ligatures and hyphenation', () => {
     expect(cleanText('ﬁnd exam-\nple')).toContain('find example');
   });
-  it('strips lone page numbers', () => {
-    expect(cleanText('Hello\n\n42\n\nWorld')).not.toMatch(/\n42\n/);
+  it('strips lone page numbers at page edges (with form feeds)', () => {
+    expect(cleanText('Hello\f42\fWorld')).not.toMatch(/42/);
+  });
+  it('F-02: keeps legitimately repeated lines when no page boundaries exist', () => {
+    const t = 'He said the same thing.\n\nHe said the same thing.\n\nHe said the same thing.\n\nHe said the same thing.\n\nHe said the same thing.';
+    expect(cleanText(t).match(/He said the same thing\./g)?.length).toBe(5);
+  });
+  it('F-02: strips true running headers at page edges', () => {
+    const page = 'My Book Title\nBody text here.\n42';
+    const t = [page, page.replace('42', '43'), page.replace('42', '44')].join('\f');
+    const out = cleanText(t);
+    expect(out).not.toContain('My Book Title');
+    expect(out.match(/Body text here\./g)?.length).toBe(3);
   });
 });
 
@@ -25,6 +36,18 @@ describe('splitSentences', () => {
     const s = splitSentences(long);
     expect(s.length).toBeGreaterThan(1);
     expect(Math.max(...s.map(x => x.text.length))).toBeLessThanOrEqual(420);
+  });
+  it('F-03: hard-splits long sentences without punctuation cuts to ≤400 chars', () => {
+    const long = Array(120).fill('word').join(' ') + '.';
+    const s = splitSentences(long);
+    expect(s.length).toBeGreaterThan(1);
+    expect(Math.max(...s.map(x => x.text.length))).toBeLessThanOrEqual(400);
+    expect(s.every(x => x.text.length <= 600)).toBe(true);
+  });
+  it('F-07: does not split after abbreviations like Dr.', () => {
+    const s = splitSentences('Dr. Smith paid 50 dollars for the book. Then he read it.');
+    expect(s[0].text).toContain('Dr. Smith paid');
+    expect(s.length).toBe(2);
   });
   it('does not collapse short terminated sentences', () => {
     expect(splitSentences('Short one. Short two. Third is a bit longer yes.').length).toBe(3);

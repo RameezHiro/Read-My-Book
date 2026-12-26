@@ -16,12 +16,12 @@ export interface TtsResult { blob: Blob | null; status: number; message?: string
 
 /** Fetch (or reuse cached) Sarvam audio for one sentence. Replays are free (plan.md 10.1.6).
  *  Returns the HTTP status so the UI can explain caps/session expiry instead of failing silently. */
-export async function fetchTts(userId: string, text: string, voice: VoicePreset, lang: string): Promise<TtsResult> {
+export async function fetchTts(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<TtsResult> {
   const key = cacheKey(text, voice.id, lang);
   const cached = await getAudio(key);
   if (cached) return { blob: cached, status: 200 };
   try {
-    const r = await api('/api/tts', { method: 'POST', body: JSON.stringify({ text, voicePreset: voice.id, lang }) });
+    const r = await api('/api/tts', { method: 'POST', headers: demo ? { 'x-demo-voices': '1' } : {}, body: JSON.stringify({ text, voicePreset: voice.id, lang }) });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       return { blob: null, status: r.status, message: typeof d?.message === 'string' ? d.message : undefined };
@@ -32,8 +32,8 @@ export async function fetchTts(userId: string, text: string, voice: VoicePreset,
     return { blob, status: 200 };
   } catch { return { blob: null, status: 0 }; }
 }
-export async function fetchTtsBlob(userId: string, text: string, voice: VoicePreset, lang: string): Promise<Blob | null> {
-  return (await fetchTts(userId, text, voice, lang)).blob;
+export async function fetchTtsBlob(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<Blob | null> {
+  return (await fetchTts(userId, text, voice, lang, demo)).blob;
 }
 
 /** Player volume (0–1), applied live to Sarvam clips and Basic-voice utterances. */
@@ -109,9 +109,9 @@ export function speakSentence(opts: {
   };
 }
 
-export function prefetchOneAhead(userId: string, text: string | undefined, voice: VoicePreset, lang: string) {
+export function prefetchOneAhead(userId: string, text: string | undefined, voice: VoicePreset, lang: string, demo = false) {
   if (!text) return;
-  void fetchTtsBlob(userId, text, voice, lang).catch(() => {});
+  void fetchTtsBlob(userId, text, voice, lang, demo).catch(() => {});
 }
 
 export async function storageBytes(userId: string) {

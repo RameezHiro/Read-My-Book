@@ -9,17 +9,26 @@ export function cleanText(t: string): string {
     .replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl').replace(/ﬀ/g, 'ff').replace(/ﬃ/g, 'ffi').replace(/ﬄ/g, 'ffl')
     .replace(/(\w)-\n(\w)/g, '$1$2')          // hyphenated across lines
     .replace(/[ \t]+/g, ' ');
-  // Remove lines that repeat on most pages (headers/footers) and lone page numbers.
-  const lines = s.split('\n');
-  const counts = new Map<string, number>();
-  for (const l of lines) { const k = l.trim(); if (k) counts.set(k, (counts.get(k) || 0) + 1); }
-  const totalPages = Math.max(1, s.split(/\f/).length);
-  s = lines.filter(l => {
-    const k = l.trim();
-    if (/^\d{1,4}$/.test(k)) return false;
-    if (counts.get(k) && (counts.get(k)! > 3) && (counts.get(k)! >= totalPages * 0.6) && k.length < 80) return false;
-    return true;
-  }).join('\n');
+  // Remove running headers/footers ONLY when real page boundaries (\f) exist and
+  // the line sits at a page edge on most pages (F-02: the old global repeated-line
+  // strip deleted legitimate repeated prose when no \f was present).
+  const pages = s.split('\f');
+  if (pages.length > 1) {
+    const edgeCounts = new Map<string, number>();
+    for (const page of pages) {
+      const pageLines = page.split('\n').map(l => l.trim()).filter(Boolean);
+      if (!pageLines.length) continue;
+      for (const edge of new Set([pageLines[0], pageLines[pageLines.length - 1]])) {
+        if (edge && edge.length < 80) edgeCounts.set(edge, (edgeCounts.get(edge) || 0) + 1);
+      }
+    }
+    const furniture = new Set([...edgeCounts.entries()].filter(([, n]) => n >= pages.length * 0.6).map(([k]) => k));
+    s = pages.map(page => page.split('\n').filter(l => {
+      const k = l.trim();
+      if (/^\d{1,4}$/.test(k)) return false;               // lone page number
+      return !furniture.has(k);
+    }).join('\n')).join('\n\n');
+  }
   return s.replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -34,11 +43,27 @@ export function splitSentences(text: string): Sentence[] {
   } catch { /* fallback below */ }
   if (!parts.length) parts = (flat.match(/[^.!?।…]+[.!?।…]+["”)]?|[^.!?।…]+$/g) || []).map(s => s.trim()).filter(Boolean);
 
+  // F-07: re-join abbreviation/initial fragments ("Dr." + "Smith paid…") that
+  // Intl.Segmenter splits off as their own sentence.
+  const ABBREV = /^(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|approx|appt|dept|est|fig|no|vol|pp)\.$|^[A-Z]\.$|^(e\.g|i\.e|U\.S|U\.K)\.$/i;
+  const trailingWord = (t: string) => (t.match(/(\S+)\s*$/) || [])[1] || '';
+  const rejoined: string[] = [];
+  for (const part of parts) {
+    const prev = rejoined[rejoined.length - 1];
+    if (prev && prev.split(/\s+/).length <= 2 && ABBREV.test(trailingWord(prev))) rejoined[rejoined.length - 1] += ' ' + part;
+    else rejoined.push(part);
+  }
+
   const out: string[] = [];
-  for (let p of parts) {
+  for (let p of rejoined) {
     while (p.length > 400) {
-      const cut = Math.max(p.lastIndexOf(', ', 380), p.lastIndexOf('; ', 380), p.lastIndexOf(' — ', 380));
-      if (cut < 80) break;
+      let cut = Math.max(p.lastIndexOf(', ', 380), p.lastIndexOf('; ', 380), p.lastIndexOf(' — ', 380));
+      if (cut < 80) { // F-03: no punctuation cut — hard-split at the last space ≤380
+        cut = p.lastIndexOf(' ', 380);                    // guarantees ≤~400, under the 600 server cap
+        if (cut < 1) cut = 380;
+        out.push(p.slice(0, cut).trim()); p = p.slice(cut).trim();
+        continue;
+      }
       out.push(p.slice(0, cut + 1).trim()); p = p.slice(cut + 1).trim();
     }
     // Merge true fragments (no terminal punctuation) under 30 chars into the previous sentence.

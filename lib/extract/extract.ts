@@ -55,19 +55,54 @@ export async function extractEpub(f: File, onP: (i: number, n: number) => void):
   if (!opfPath || !opfFile) throw new ExtractError('bad-epub');
   const opf = await opfFile.async('text');
   const dir = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+  // F-05: parse the OPF as XML (regex missed attribute orders/forms and dropped
+  // later spine documents). Resolve hrefs relative to the OPF, normalising ./ ../
+  const docParser = new DOMParser();
+  const opfDoc = docParser.parseFromString(opf, 'application/xml');
   const idHref: Record<string, string> = {};
-  for (const m of opf.matchAll(/<item\s[^>]*\bid="([^"]+)"[^>]*\bhref="([^"]+)"/g)) idHref[m[1]] = m[2];
-  for (const m of opf.matchAll(/<item\s[^>]*\bhref="([^"]+)"[^>]*\bid="([^"]+)"/g)) if (!idHref[m[2]]) idHref[m[2]] = m[1];
-  const spine = [...opf.matchAll(/<itemref[^>]*\bidref="([^"]+)"/g)].map(m => m[1]);
-  const doc = new DOMParser(); let out = ''; let i = 0;
+  opfDoc.querySelectorAll('item').forEach(el => {
+    const id = el.getAttribute('id'), href = el.getAttribute('href');
+    if (id && href) idHref[id] = href;
+  });
+  if (!Object.keys(idHref).length) { // regex fallback for malformed OPFs
+    for (const m of opf.matchAll(/<item\s[^>]*\bid="([^"]+)"[^>]*\bhref="([^"]+)"/g)) idHref[m[1]] = m[2];
+    for (const m of opf.matchAll(/<item\s[^>]*\bhref="([^"]+)"[^>]*\bid="([^"]+)"/g)) if (!idHref[m[2]]) idHref[m[2]] = m[1];
+  }
+  let spine: string[] = [];
+  opfDoc.querySelectorAll('itemref').forEach(el => { const r = el.getAttribute('idref'); if (r) spine.push(r); });
+  if (!spine.length) spine = [...opf.matchAll(/<itemref[^>]*\bidref="([^"]+)"/g)].map(m => m[1]);
+
+  const normalizePath = (base: string, href: string) => {
+    const parts = (base + href).split('/');
+    const outParts: string[] = [];
+    for (const part of parts) { if (part === '' || part === '.') continue; if (part === '..') outParts.pop(); else outParts.push(part); }
+    return outParts.join('/');
+  };
+  const findFile = (hrefRaw: string) => {
+    let href = hrefRaw;
+    try { href = decodeURIComponent(hrefRaw); } catch {}
+    return zip.file(normalizePath(dir, href)) || zip.file(dir + href) || zip.file(href) || zip.file(normalizePath('', href));
+  };
+  const readDoc = async (file: any) => {
+    const x = await file.async('text');
+    const d = docParser.parseFromString(x, 'text/html');
+    return d.body ? (d.body.textContent || '') : '';
+  };
+
+  let out = ''; let i = 0;
   for (const id of spine) {
     onP(++i, spine.length);
     const href = idHref[id]; if (!href) continue;
-    const file = zip.file(dir + decodeURIComponent(href)) || zip.file(decodeURIComponent(href));
+    const file = findFile(href);
     if (!file) continue;
-    const x = await file.async('text');
-    const d = doc.parseFromString(x, 'text/html');
-    if (d.body) out += '\n\n' + (d.body.textContent || '');
+    out += '\n\n' + await readDoc(file);
+  }
+  if (!out.trim()) {
+    // Last resort (F-05): spine unresolved — read every XHTML/HTML/HTM doc in order.
+    const docs: { name: string; file: any }[] = [];
+    zip.forEach((name: string, file: any) => { if (/\.(x?html?|htm)$/i.test(name) && !file.dir) docs.push({ name, file }); });
+    docs.sort((a, b) => a.name.localeCompare(b.name));
+    for (const d of docs) { onP(++i, Math.max(spine.length, docs.length)); out += '\n\n' + await readDoc(d.file); }
   }
   if (!out.trim()) throw new ExtractError('bad-epub');
   return out;

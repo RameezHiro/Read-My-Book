@@ -1,6 +1,6 @@
 import { getUser, errJson, supabaseAdmin } from '@/lib/server/auth';
 import { allowance } from '@/lib/server/metering';
-import { stateFor, deleteState, unlocksFor } from '@/lib/server/state';
+import { stateFor, deleteState, unlocksFor, sanitizePrefs } from '@/lib/server/state';
 
 export const runtime = 'nodejs';
 
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const user = await getUser(req);
-    const body = await req.json().catch(() => ({}));
+    const body = sanitizePrefs(await req.json().catch(() => ({})));
     const sb = supabaseAdmin();
     if (sb && !user.guest) {
       await sb.from('preferences').upsert({ user_id: user.id, ...body, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });

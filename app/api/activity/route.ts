@@ -8,13 +8,20 @@ export const runtime = 'nodejs';
 // (plan.md 13.1). Returns streak + newly unlocked voices (server-decided, 13.3).
 const counted = new Map<string, boolean>(); // userId:date:sectionId
 const lastPost = new Map<string, number>();
+const recallCredited = new Map<string, number>(); // userId:date -> recall answers credited today
+const RECALL_DAILY_CAP = 30;
 
 export async function POST(req: Request) {
   try {
     const user = await getUser(req);
     const body = await req.json().catch(() => ({}));
+    // B-03: strict input validation — types, ranges, and per-day caps.
+    if (body.seconds !== undefined && (typeof body.seconds !== 'number' || !Number.isFinite(body.seconds) || body.seconds < 0 || body.seconds > 3600))
+      return Response.json({ code: 'TOO_LONG', message: 'Invalid seconds.' }, { status: 400 });
+    if (body.recallCorrect !== undefined && (!Number.isInteger(body.recallCorrect) || body.recallCorrect < 0 || body.recallCorrect > 3))
+      return Response.json({ code: 'TOO_LONG', message: 'Invalid recallCorrect.' }, { status: 400 });
     const seconds = Math.min(3600, Math.max(0, Number(body.seconds) || 0));
-    const sectionId = String(body.sectionId || '').slice(0, 120);
+    const sectionId = typeof body.sectionId === 'string' ? body.sectionId.slice(0, 120) : '';
     const today = new Date().toISOString().slice(0, 10);
     const s = stateFor(user.id);
     const before = unlocksFor(s);
@@ -32,7 +39,13 @@ export async function POST(req: Request) {
     const mins = credited / 60;
     s.totalMinutes += mins;
     s.days[today] = (s.days[today] || 0) + mins;
-    if (body.recallCorrect) s.recallCorrect += Number(body.recallCorrect) || 0;
+    if (body.recallCorrect) {
+      const rKey = `${user.id}:${today}`;
+      const already = recallCredited.get(rKey) || 0;
+      const credit = Math.min(body.recallCorrect, Math.max(0, RECALL_DAILY_CAP - already));
+      recallCredited.set(rKey, already + credit);
+      s.recallCorrect += credit;
+    }
 
     const unlocks = unlocksFor(s);
     return Response.json({

@@ -21,10 +21,10 @@ function bucketFor(userId: string): Bucket {
 
 export type ReserveResult =
   | { ok: true; remainingChars: number }
-  | { ok: false; code: 'DAILY_CAP' | 'GLOBAL_CAP' | 'RATE_LIMIT'; message: string };
+  | { ok: false; code: 'DAILY_CAP' | 'GLOBAL_CAP' | 'RATE_LIMIT' | 'TOO_LONG'; message: string };
 
 export async function reserveChars(userId: string, chars: number): Promise<ReserveResult> {
-  if (chars > 600) return { ok: false, code: 'DAILY_CAP', message: 'Sentence too long.' };
+  if (chars > 600) return { ok: false, code: 'TOO_LONG', message: 'Sentence too long.' };
   const b = bucketFor(userId);
   const nowMin = Math.floor(Date.now() / 60000);
   b.minutes = b.minutes.filter(m => nowMin - m < 1);

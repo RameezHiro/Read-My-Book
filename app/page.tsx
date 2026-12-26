@@ -18,6 +18,8 @@ const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
 const today = () => fmtDate(new Date());
 const fmtTime = (s: number) => { s = Math.round(Math.max(0, s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const DUR_HINT = 900;
+/** B-07: activity dedupe id — a hash of the sentence, never the book text itself. */
+const sectionHash = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return 's' + (h >>> 0).toString(36); };
 
 const ACH = [
   { id: 'first', icon: 'book' as const, name: 'First Page', rule: 'Play your first sentence', max: 1, prog: (s: Stats) => Math.min(s.totalSentences, 1) },
@@ -205,8 +207,8 @@ export default function Page() {
     const voice = voiceById(prefs.voice);
     const sent = sents[si];
     // prefetch exactly one ahead (plan.md 10.1.3)
-    prefetchOneAhead(userId, sents[si + 1]?.text, voice, sent.lang);
-    const tts = await fetchTts(userId, sent.text, voice, sent.lang).catch(() => ({ blob: null, status: 0 } as { blob: Blob | null; status: number; message?: string }));
+    prefetchOneAhead(userId, sents[si + 1]?.text, voice, sent.lang, prefs.demo);
+    const tts = await fetchTts(userId, sent.text, voice, sent.lang, prefs.demo).catch(() => ({ blob: null, status: 0 } as { blob: Blob | null; status: number; message?: string }));
     if (token !== tokenRef.current) return;
     setPreparing(false);
     const blob = tts.blob;
@@ -239,7 +241,7 @@ export default function Page() {
         const mins = Math.floor(secAccRef.current / 60); secAccRef.current %= 60;
         ns.totalMinutes = prev.totalMinutes + mins; ns.xp = prev.xp + mins * 10;
         ns.days = { ...prev.days, [today()]: (prev.days[today()] || 0) + mins };
-        void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: mins * 60, sectionId: text.slice(0, 80) }) }).catch(() => {});
+        void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: mins * 60, sectionId: sectionHash(text) }) }).catch(() => {});
       }
       persistStats(ns); return ns;
     });
