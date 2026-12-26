@@ -197,6 +197,7 @@ export default function Page() {
 
   // init: prefs/stats, session, books, allowance probe
   useEffect(() => {
+    let authCleanup: (() => void) | null = null;
     // Legacy unkeyed keys migrate to the guest bucket on first load.
     try {
       for (const k of ['prefs', 'stats'] as const) {
@@ -207,6 +208,8 @@ export default function Page() {
     loadUserLocal('guest');
     setPrefsLoaded(true);
     (async () => {
+      const authError = new URL(window.location.href).searchParams.get('auth_error');
+      if (authError) showToast('Google sign-in could not be completed. Please try again.', 'error');
       const sb = browserSupabase();
       let resolvedUid = 'guest';
       if (sb) {
@@ -220,7 +223,7 @@ export default function Page() {
           setAuthIdentityState(initialIdentity);
           loadUserLocal(resolvedUid);
         }
-        sb.auth.onAuthStateChange((_event, session) => {
+        const { data: authSubscription } = sb.auth.onAuthStateChange((_event, session) => {
           const identity = authIdentity(session?.user);
           if (identity) {
             userIdRef.current = identity.id;
@@ -236,6 +239,7 @@ export default function Page() {
             void refreshBooks('guest');
           }
         });
+        authCleanup = () => authSubscription.subscription.unsubscribe();
       }
       await refreshBooks(resolvedUid); // B-09: not the stale 'guest' state closure
       if (location.hash.startsWith('#/read/')) void applyHash(); // D-18: deep link into a book
@@ -245,14 +249,16 @@ export default function Page() {
         if (d.user?.id && d.user.id !== 'guest') setUserId(d.user.id);
       } catch {}
     })();
+    let warm: (() => void) | null = null;
     if ('speechSynthesis' in window) {
       speechSynthesis.getVoices();
-      // Voices load async on some browsers — re-warm the list when they arrive
-      // so gender-matched preview/playback picking doesn't race an empty list.
-      const warm = () => speechSynthesis.getVoices();
+      warm = () => speechSynthesis.getVoices();
       speechSynthesis.addEventListener('voiceschanged', warm);
-      return () => speechSynthesis.removeEventListener('voiceschanged', warm);
     }
+    return () => {
+      authCleanup?.();
+      if (warm) speechSynthesis.removeEventListener('voiceschanged', warm);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -302,21 +308,17 @@ export default function Page() {
     }
     const sb = browserSupabase();
     if (!sb) { showToast('Google sign-in is not configured yet — continuing as guest (books stay on this device).'); return; }
-    // New Supabase gateway requires ?apikey= on the OAuth authorize redirect
-    // (supabase-js doesn't append it for sb_publishable_ keys → "No API key found").
-    const { data, error } = await sb.auth.signInWithOAuth({
+    // Use one PKCE flow end-to-end. Supabase stores the verifier, redirects
+    // to the callback route, and exchanges the authorization code there.
+    const { error } = await sb.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin + '/', scopes: 'openid email profile', skipBrowserRedirect: true },
+      options: {
+        redirectTo: window.location.origin + '/auth/callback',
+        scopes: 'openid email profile',
+        skipBrowserRedirect: false,
+      },
     });
-    if (error || !data?.url) { showToast('Could not start Google sign-in. Try again.'); return; }
-    const url = new URL(data.url);
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (key) url.searchParams.set('apikey', key);
-    // supabase-js rewrites publishable-key auth URLs to /rest/v1/auth/v1/...,
-    // which the new gateway misroutes to PostgREST (PGRST125). The classic
-    // /auth/v1/authorize path 302s to Google correctly (curl-verified).
-    if (url.pathname.startsWith('/rest/v1/')) url.pathname = url.pathname.slice('/rest/v1'.length);
-    window.location.href = url.toString();
+    if (error) { showToast('Could not start Google sign-in. Try again.'); return; }
   };
 
   /* ---------- player ---------- */
