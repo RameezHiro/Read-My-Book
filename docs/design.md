@@ -449,13 +449,14 @@ Plain, warm, short. Say what a button does: "Add to library", "Play", "Delete bo
 
 | # | Question | Recommendation | Decision | Date |
 |---|---|---|---|---|
-| 1 | Final name | Check availability; "Readora" is in the mockups | | |
-| 2 | Add Recall? | Yes | | |
-| 3 | Sample before login? | Yes | | |
-| 4 | Voice: catalogue or cloned? | Audition first | | |
-| 5 | Dark theme in first release? | Only if Phase 3 is on time | | |
-| 6 | Source of character art | Own or commissioned | | |
-| 7 | Reading languages at launch | English and Hindi | | |
+| 1 | Final name | Check availability; "Readora" is in the mockups | **Read My Book** (renamed 25 Dec; `lib/brand.ts`) | 25 Dec |
+| 2 | Add Recall? | Yes | Yes — implemented (105B when key set, local fallback) | 25 Dec |
+| 3 | Sample before login? | Yes | Yes — guest sample chapter, no account | 25 Dec |
+| 4 | Voice: catalogue or cloned? | Audition first | Catalogue presets (audition pending ₹50 budget) | 25 Dec |
+| 5 | Dark theme in first release? | Only if Phase 3 is on time | Yes — light/dark/system in Settings | 26 Dec |
+| 6 | Source of character art | Own or commissioned | Pending — placeholder slots until owner's art is ready | — |
+| 7 | Reading languages at launch | English and Hindi | English + Hindi detection/TTS path | 25 Dec |
+| 8 | Unlocks & badges (E-05/E-06) | §13.3/§13.4 vs plan §13.3 | Settled 26 Dec: Mio 30 min · Kaito 3-day goal streak · Sensei 10 recall correct; six badges incl. Seven Days + Night Owl (see plan.md §23) | 26 Dec |
 
 ### Note
 Check that "Readora" isn't already used by another product before adopting it. Keep the name in one config constant so renaming takes a minute.

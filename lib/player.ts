@@ -10,7 +10,13 @@ const b64ToBlob = (b64: string) => {
 };
 
 export type SpeakResult = 'ended' | 'stopped' | 'error';
-export interface SpeakHandle { stop: () => void; }
+export interface SpeakHandle {
+  stop: () => void;
+  /** E-08: true pause (keeps position in the sentence). */
+  pause: () => void;
+  /** Resume a paused sentence. Returns false if the engine can't resume (caller restarts). */
+  resume: () => boolean;
+}
 
 export interface TtsResult { blob: Blob | null; status: number; message?: string; }
 
@@ -81,6 +87,7 @@ export function speakSentence(opts: {
 }): SpeakHandle {
   const { blob, text, voice, speed, lang, onEnd } = opts;
   let stopped = false;
+  let mode: 'audio' | 'basic' = blob ? 'audio' : 'basic';
   const finish = () => { if (!stopped) { stopped = true; onEnd(); } };
   if (blob && sharedAudio) {
     const url = URL.createObjectURL(blob);
@@ -91,6 +98,7 @@ export function speakSentence(opts: {
   } else fallback();
 
   function fallback() {
+    mode = 'basic';
     if (!('speechSynthesis' in window)) return finish();
     const clean = text.replace(/[*_#`>]/g, '');
     const u = new SpeechSynthesisUtterance(clean);
@@ -109,6 +117,15 @@ export function speakSentence(opts: {
       stopped = true;
       if (sharedAudio) { sharedAudio.pause(); }
       if ('speechSynthesis' in window) speechSynthesis.cancel();
+    },
+    pause() {
+      if (mode === 'audio' && sharedAudio) sharedAudio.pause();
+      else if ('speechSynthesis' in window) speechSynthesis.pause();
+    },
+    resume() {
+      if (mode === 'audio' && sharedAudio) { void sharedAudio.play().catch(() => {}); return true; }
+      if ('speechSynthesis' in window && speechSynthesis.paused) { speechSynthesis.resume(); return true; }
+      return false; // engine can't resume mid-utterance → caller restarts the sentence
     },
   };
 }

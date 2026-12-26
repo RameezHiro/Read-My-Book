@@ -559,3 +559,5 @@ Commit and push, send the leaderboard update, post at least once, check the cred
 |---|---|---|
 | 25 Dec | Extraction runs in the browser | Privacy and zero cost |
 | 25 Dec | TTS and OCR are on demand | Limited credits |
+| 26 Dec | Unlocks settled (E-05): Mio = 30 total minutes (design.md value, supersedes plan §13.3's 15); Kaito = 3 goal-met streak days; Sensei = 10 recall correct (plan value retained — reachable in a hackathon window); night theme/Sensei-in-design superseded | One table, demo-reachable; `lib/voices.ts` is the single source |
+| 26 Dec | Achievements settled (E-06): six badges per design.md §13.4 — First Page, Bookworm, Seven Days, Finisher, Night Owl, Good Memory | Code now implements all six |

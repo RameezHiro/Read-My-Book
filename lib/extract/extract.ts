@@ -1,6 +1,9 @@
 // Browser-side extractors (plan.md 8.2) — files never leave the device here.
 import type { Book, BookFormat } from '../types';
-import { hashFile, toChapters, uid } from './cleanup';
+import { hashFile, splitSentences, toChapters, uid } from './cleanup';
+
+export interface RawChapter { title: string; paragraphs: string[]; }
+const checkAbort = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); };
 
 export interface Progress { stage: string; ratio: number; }
 export class ExtractError extends Error {
@@ -9,9 +12,9 @@ export class ExtractError extends Error {
 
 const isImage = (f: File) => /^image\//.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
 
-export async function extractTxt(f: File): Promise<string> { return f.text(); }
+export async function extractTxt(f: File, signal?: AbortSignal): Promise<string> { const t = await f.text(); checkAbort(signal); return t; }
 
-export async function extractPdf(f: File, onP: (i: number, n: number) => void): Promise<{ text: string; pendingPages: number[] }> {
+export async function extractPdf(f: File, onP: (i: number, n: number) => void, signal?: AbortSignal): Promise<{ text: string; pendingPages: number[]; chapters?: RawChapter[] }> {
   const pdfjs = await import('pdfjs-dist');
   // Worker is served verbatim from public/: the `?url` import resolves to a
   // non-string under Next's webpack config ("Invalid workerSrc type"), and
@@ -21,26 +24,80 @@ export async function extractPdf(f: File, onP: (i: number, n: number) => void): 
   let pdf;
   try { pdf = await pdfjs.getDocument({ data: await f.arrayBuffer() }).promise; }
   catch (e: any) { if (/password/i.test(String(e?.message || e))) throw new ExtractError('password'); throw e; }
-  let text = ''; const pendingPages: number[] = [];
+  let text = ''; const pendingPages: number[] = []; const pageTexts: string[] = [];
   for (let i = 1; i <= pdf.numPages; i++) {
+    checkAbort(signal);
     onP(i, pdf.numPages);
     const page = await pdf.getPage(i);
     const tc = await page.getTextContent();
     const s = tc.items.map((it: any) => it.str).join(' ');
     if (s.trim().length < 50) pendingPages.push(i); // scanned page → lazy OCR
+    pageTexts.push(s);
     text += `\n\n${s}`;
   }
   if (!text.trim() && !pendingPages.length) throw new ExtractError('no-text');
-  return { text, pendingPages };
+  // F-04: PDF outline (bookmarks) → chapters by page range.
+  let chapters: RawChapter[] | undefined;
+  try {
+    const outline: any[] = (await pdf.getOutline()) || [];
+    const entries: { title: string; page: number }[] = [];
+    const walk = async (items: any[]) => {
+      for (const it of items) {
+        let page = 0;
+        try {
+          const dest = typeof it.dest === 'string' ? await pdf.getDestination(it.dest) : it.dest;
+          if (dest?.length) page = (await pdf.getPageIndex(dest[0])) + 1;
+        } catch {}
+        const title = String(it.title || '').trim();
+        if (title && page >= 1 && page <= pageTexts.length) entries.push({ title, page });
+        if (it.items?.length) await walk(it.items);
+      }
+    };
+    await walk(outline);
+    entries.sort((a, b) => a.page - b.page);
+    if (entries.length >= 1) {
+      chapters = entries.map((e, idx) => {
+        const end = idx + 1 < entries.length ? entries[idx + 1].page - 1 : pageTexts.length;
+        const start = idx === 0 ? 1 : e.page;
+        const paras = pageTexts.slice(start - 1, Math.max(start, end)).filter(t => t.trim());
+        return { title: e.title, paragraphs: paras.length ? paras : [`(pages ${start}–${end})`] };
+      }).filter(c => c.paragraphs.some(p => p.trim()));
+      if (chapters.length < 2) chapters = undefined;
+    }
+  } catch { chapters = undefined; }
+  checkAbort(signal);
+  return { text, pendingPages, chapters };
 }
 
-export async function extractDocx(f: File): Promise<string> {
+export async function extractDocx(f: File, signal?: AbortSignal): Promise<{ text: string; chapters?: RawChapter[] }> {
   const mammoth = (await import('mammoth')).default || (await import('mammoth'));
-  const r = await (mammoth as any).extractRawText({ arrayBuffer: await f.arrayBuffer() });
-  return r.value as string;
+  checkAbort(signal);
+  // F-04: heading styles (H1–H3 in mammoth HTML) become chapter boundaries.
+  const r = await (mammoth as any).convertToHtml({ arrayBuffer: await f.arrayBuffer() });
+  checkAbort(signal);
+  const doc = new DOMParser().parseFromString(r.value as string, 'text/html');
+  const chapters: RawChapter[] = [];
+  let cur: RawChapter = { title: 'Chapter 1', paragraphs: [] };
+  const flush = () => { if (cur.paragraphs.length) chapters.push(cur); };
+  let anyHeading = false;
+  doc.body.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,table').forEach(el => {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    if (/^H[1-3]$/.test(el.tagName)) {
+      anyHeading = true; flush();
+      cur = { title: t.slice(0, 120), paragraphs: [] };
+    } else {
+      // tables contain their paragraphs — only add leaf-ish blocks once
+      if (el.tagName === 'TABLE' || el.querySelector('table') || el.querySelector('ul,ol')) return;
+      cur.paragraphs.push(t);
+    }
+  });
+  flush();
+  const text = chapters.flatMap(c => [`${c.title}`, ...c.paragraphs]).join('\n\n');
+  return { text, chapters: anyHeading && chapters.length >= 1 ? chapters : (chapters.length ? chapters : undefined) };
 }
 
-export async function extractEpub(f: File, onP: (i: number, n: number) => void): Promise<string> {
+export async function extractEpub(f: File, onP: (i: number, n: number) => void, signal?: AbortSignal): Promise<{ text: string; chapters?: RawChapter[] }> {
   const { default: JSZip } = await import('jszip');
   let zip;
   try { zip = await JSZip.loadAsync(f); } catch { throw new ExtractError('bad-epub'); }
@@ -85,27 +142,47 @@ export async function extractEpub(f: File, onP: (i: number, n: number) => void):
   };
   const readDoc = async (file: any) => {
     const x = await file.async('text');
+    checkAbort(signal);
     const d = docParser.parseFromString(x, 'text/html');
-    return d.body ? (d.body.textContent || '') : '';
+    return d;
+  };
+  // F-04: each spine document is a chapter; title from <title>/first heading.
+  const toRawChapter = (d: Document, fallback: string): RawChapter => {
+    const bodyText = d.body ? (d.body.textContent || '') : '';
+    const title = (d.querySelector('h1,h2')?.textContent || d.querySelector('title')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const paras = [...d.querySelectorAll('p,li')].map(el => (el.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return { title: title || fallback, paragraphs: paras.length ? paras : (bodyText.trim() ? [bodyText.trim()] : []) };
   };
 
-  let out = ''; let i = 0;
+  let out = ''; let i = 0; const chapters: RawChapter[] = [];
   for (const id of spine) {
+    checkAbort(signal);
     onP(++i, spine.length);
     const href = idHref[id]; if (!href) continue;
     const file = findFile(href);
     if (!file) continue;
-    out += '\n\n' + await readDoc(file);
+    const d = await readDoc(file);
+    const ch = toRawChapter(d, `Chapter ${chapters.length + 1}`);
+    if (ch.paragraphs.length) chapters.push(ch);
+    out += '\n\n' + (d.body?.textContent || '');
   }
   if (!out.trim()) {
     // Last resort (F-05): spine unresolved — read every XHTML/HTML/HTM doc in order.
     const docs: { name: string; file: any }[] = [];
     zip.forEach((name: string, file: any) => { if (/\.(x?html?|htm)$/i.test(name) && !file.dir) docs.push({ name, file }); });
     docs.sort((a, b) => a.name.localeCompare(b.name));
-    for (const d of docs) { onP(++i, Math.max(spine.length, docs.length)); out += '\n\n' + await readDoc(d.file); }
+    for (const d of docs) {
+      checkAbort(signal);
+      onP(++i, Math.max(spine.length, docs.length));
+      const parsed = await readDoc(d.file);
+      const ch = toRawChapter(parsed, `Chapter ${chapters.length + 1}`);
+      if (ch.paragraphs.length) chapters.push(ch);
+      out += '\n\n' + (parsed.body?.textContent || '');
+    }
   }
   if (!out.trim()) throw new ExtractError('bad-epub');
-  return out;
+  checkAbort(signal);
+  return { text: out, chapters: chapters.length >= 2 ? chapters : undefined };
 }
 
 /** Render one PDF page to JPEG (~1800px long edge) for lazy OCR (plan.md 8.4). */
@@ -150,24 +227,33 @@ export async function sniffFile(file: File): Promise<void> {
   }
 }
 
-export async function fileToBook(file: File, userId: string, onP: (p: Progress) => void): Promise<Book> {
+export async function fileToBook(file: File, userId: string, onP: (p: Progress) => void, signal?: AbortSignal): Promise<Book> {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
+  checkAbort(signal);
   await sniffFile(file);
+  checkAbort(signal);
   const title = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'Untitled book';
   const base = { id: uid(), userId, title, fileHash: await hashFile(file), createdAt: Date.now(), lastOpened: Date.now(), file, chapters: [] as Book['chapters'] };
   if (isImage(file)) {
     return { ...base, format: 'image' as BookFormat, pendingPages: [1], chapters: [{ id: uid(), title: 'Page 1 (scan)', order: 0, sentences: [] }] };
   }
-  let text = ''; let pendingPages: number[] | undefined; let format: BookFormat;
-  if (ext === 'txt') { format = 'txt'; text = await extractTxt(file); }
-  else if (ext === 'pdf') { format = 'pdf'; const r = await extractPdf(file, (i, n) => onP({ stage: `Reading pages (${i} of ${n})`, ratio: 0.05 + 0.9 * i / n })); text = r.text; pendingPages = r.pendingPages; }
-  else if (ext === 'docx') { format = 'docx'; text = await extractDocx(file); }
-  else if (ext === 'epub') { format = 'epub'; text = await extractEpub(file, (i, n) => onP({ stage: `Unpacking chapter ${i} of ${n}`, ratio: 0.05 + 0.9 * i / Math.max(1, n) })); }
+  let text = ''; let pendingPages: number[] | undefined; let format: BookFormat; let rawChapters: RawChapter[] | undefined;
+  if (ext === 'txt') { format = 'txt'; text = await extractTxt(file, signal); }
+  else if (ext === 'pdf') { format = 'pdf'; const r = await extractPdf(file, (i, n) => onP({ stage: `Reading pages (${i} of ${n})`, ratio: 0.05 + 0.9 * i / n }), signal); text = r.text; pendingPages = r.pendingPages; rawChapters = r.chapters; }
+  else if (ext === 'docx') { format = 'docx'; const r = await extractDocx(file, signal); text = r.text; rawChapters = r.chapters; }
+  else if (ext === 'epub') { format = 'epub'; const r = await extractEpub(file, (i, n) => onP({ stage: `Unpacking chapter ${i} of ${n}`, ratio: 0.05 + 0.9 * i / Math.max(1, n) }), signal); text = r.text; rawChapters = r.chapters; }
   else if (ext === 'doc') throw new ExtractError('unsupported');
   else throw new ExtractError('unsupported');
+  checkAbort(signal);
   if (!text.trim() && !(pendingPages?.length)) throw new ExtractError('no-text');
   onP({ stage: 'Finding chapters', ratio: 0.97 });
-  return { ...base, format, pendingPages, chapters: toChapters(text) };
+  checkAbort(signal);
+  // F-04: structured chapters from outline/headings/spine win over text heuristics.
+  let chapters = rawChapters?.length
+    ? rawChapters.map((c, idx) => ({ id: uid(), title: c.title || `Chapter ${idx + 1}`, order: idx, sentences: c.paragraphs.flatMap(p => splitSentences(p)) })).filter(c => c.sentences.length)
+    : [];
+  if (!chapters.length) chapters = toChapters(text);
+  return { ...base, format, pendingPages, chapters };
 }
 
 /** Built-in guest sample (static text; Basic voice in demo, Sarvam when key set). */

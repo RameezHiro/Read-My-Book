@@ -74,12 +74,20 @@ export function splitSentences(text: string): Sentence[] {
 }
 
 export function toChapters(text: string): Chapter[] {
-  const blocks = cleanText(text).split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
+  // F-04: flowing PDF/DOCX/EPUB text glues headings to body ("Chapter 1The
+  // lighthouse…", "…end. Chapter 2 He…"). Insert block breaks before headings.
+  const DEGLUED = cleanText(text)
+    .replace(/(Chapter\s+(?:\d+|[IVXL]+))(?=[A-Z][a-z])/g, '$1\n\n')
+    .replace(/(\S)\s+(Chapter\s+(?:\d+|[IVXL]+|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten)\b)/g, '$1\n\n$2')
+    // Bare "Chapter 2" heading glued to its first sentence ("Chapter 2 He walked…").
+    .replace(/(^|\n\n)((?:Chapter|Part)\s+(?:\d+|[IVXL]+|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten))\s+(?=[A-Z][a-z])/g, '$1$2\n\n');
+  const blocks = DEGLUED.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
   const chapters: Chapter[] = [];
   let cur: Chapter = { id: uid(), title: 'Chapter 1', order: 0, sentences: [] };
-  const head = /^(chapter|part|appendix|अध्याय)\s+[\dIVXLivxl]+.*$/i;
+  const head = /^(chapter|part|appendix|अध्याय)\s+(?:[\dIVXLivxl]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.*$/i;
   for (const b of blocks) {
-    if (head.test(b) && b.length < 80) {
+    // Heading blocks: start with Chapter/Part N, short, and not a full sentence.
+    if (head.test(b) && b.length < 90 && !/[.!?]\s/.test(b)) {
       if (cur.sentences.length) chapters.push(cur);
       cur = { id: uid(), title: b, order: chapters.length, sentences: [] };
       continue;

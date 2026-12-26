@@ -62,6 +62,20 @@ describe('toChapters', () => {
   });
 });
 
+describe('F-04 glued chapter headings', () => {
+  it('splits "Chapter 1The lighthouse…" with no space after the number', () => {
+    const ch = toChapters('Chapter 1The lighthouse stood tall. Waves struck the rocks below.\n\nChapter 2The keeper lit the lamp. Darkness covered the sea.');
+    expect(ch.length).toBe(2);
+    expect(ch[0].sentences.map(s => s.text).join(' ')).toContain('The lighthouse stood tall');
+    expect(ch[1].title).toContain('Chapter 2');
+  });
+  it('splits heading glued mid-paragraph after a sentence', () => {
+    const ch = toChapters('Chapter 1\n\nThe story ends here. Chapter 2 He walked home slowly. The rain had stopped.');
+    expect(ch.length).toBe(2);
+    expect(ch[1].sentences.map(s => s.text).join(' ')).toContain('He walked home slowly');
+  });
+});
+
 describe('cacheKey / detectLang', () => {
   it('is stable per voice+lang', () => {
     expect(cacheKey('hello', 'hana', 'en-IN')).toBe(cacheKey('hello', 'hana', 'en-IN'));

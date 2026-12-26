@@ -12,8 +12,8 @@ import { APP_NAME } from '@/lib/brand';
 import Icon from '@/components/icons';
 
 type View = 'landing' | 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
-interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; }
-const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {} });
+interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; nightDates?: Record<string, 1>; }
+const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {}, nightDates: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => fmtDate(new Date());
 const fmtTime = (s: number) => { s = Math.round(Math.max(0, s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -22,10 +22,12 @@ const DUR_HINT = 900;
 const sectionHash = (t: string) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return 's' + (h >>> 0).toString(36); };
 
 const ACH = [
-  { id: 'first', icon: 'book' as const, name: 'First Page', rule: 'Play your first sentence', max: 1, prog: (s: Stats) => Math.min(s.totalSentences, 1) },
-  { id: 'bookworm', icon: 'trophy' as const, name: 'Bookworm', rule: '60 total minutes listened', max: 60, prog: (s: Stats) => Math.min(Math.floor(s.totalMinutes), 60) },
-  { id: 'finisher', icon: 'cap' as const, name: 'Finisher', rule: 'Finish a book', max: 1, prog: (s: Stats) => (s.finished ? 1 : 0) },
-  { id: 'memory', icon: 'star' as const, name: 'Good Memory', rule: '10 recall answers correct', max: 10, prog: (s: Stats) => Math.min(s.recallCorrect, 10) },
+  { id: 'first', icon: 'book' as const, name: 'First Page', rule: 'Play your first sentence', max: 1, prog: (s: Stats, goal?: number) => Math.min(s.totalSentences, 1) },
+  { id: 'bookworm', icon: 'trophy' as const, name: 'Bookworm', rule: '60 total minutes listened', max: 60, prog: (s: Stats, goal?: number) => Math.min(Math.floor(s.totalMinutes), 60) },
+  { id: 'finisher', icon: 'cap' as const, name: 'Finisher', rule: 'Finish a book', max: 1, prog: (s: Stats, goal?: number) => (s.finished ? 1 : 0) },
+  { id: 'memory', icon: 'star' as const, name: 'Good Memory', rule: '10 recall answers correct', max: 10, prog: (s: Stats, goal?: number) => Math.min(s.recallCorrect, 10) },
+  { id: 'seven', icon: 'flame' as const, name: 'Seven Days', rule: '7-day streak (goal met)', max: 7, prog: (s: Stats, goal?: number) => Math.min(longestStreak(s.days, goal || 5), 7) },
+  { id: 'nightowl', icon: 'sparkle' as const, name: 'Night Owl', rule: 'Listen on 5 nights', max: 5, prog: (s: Stats) => Math.min(Object.keys(s.nightDates || {}).length, 5) },
 ];
 /** E-02: streak days must meet the daily goal; one missed day can be bridged by a freeze (reusable after 7+ days). Mirrors lib/server/state.ts. */
 function longestStreak(days: Record<string, number>, goalMin = 5) {
@@ -77,6 +79,7 @@ export default function Page() {
   const [userEmail, setUserEmail] = useState('');
   const [toastKind, setToastKind] = useState<'info' | 'error'>('info');
   const [preparing, setPreparing] = useState(false);
+  const [playerExpanded, setPlayerExpanded] = useState(false); // mobile: secondary controls collapsed by default
   const [failedSent, setFailedSent] = useState(-1);
   const [voiceMode, setVoiceMode] = useState<'sarvam' | 'basic'>('basic');
   const [hasStarted, setHasStarted] = useState(false);
@@ -101,11 +104,14 @@ export default function Page() {
   const prevUnlockedRef = useRef<Set<string> | null>(null);
 
   const handleRef = useRef<SpeakHandle | null>(null);
+  const speakStartRef = useRef(0); // E-08: adjusted on resume so paused time isn't credited
+  const pausedAtRef = useRef(0);
   const tokenRef = useRef(0);
   const secAccRef = useRef(0);
   const heardSessionRef = useRef<Set<string>>(new Set());
   const toastT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null); // F-08: cancel extraction
 
   const showToast = useCallback((m: string, kind: 'info' | 'error' = 'info') => {
     setToast(m); setToastKind(kind);
@@ -113,7 +119,7 @@ export default function Page() {
     if (kind === 'info') toastT.current = setTimeout(() => setToast(''), 4000);
   }, []);
 
-  const persistStats = useCallback((s: Stats) => { setStats(s); try { localStorage.setItem('readora-stats', JSON.stringify(s)); } catch {} }, []);
+  const persistStats = useCallback((s: Stats, goal?: number) => { setStats(s); try { localStorage.setItem('readora-stats', JSON.stringify(s)); } catch {} }, []);
   const persistPrefs = useCallback((p: Prefs) => { setPrefs(p); try { localStorage.setItem('readora-prefs', JSON.stringify(p)); } catch {} }, []);
 
   // Settings apply immediately on change — no Save button, no extra clicks.
@@ -224,6 +230,11 @@ export default function Page() {
     stop(false);
     const token = ++tokenRef.current;
     setCurrent(book); setChapterIdx(ci); setSentIdx(si); setPlaying(true); setHasStarted(true); setPreparing(true); setFailedSent(-1);
+    // E-06 Night Owl: one night session per night-date (evening + after-midnight = same night).
+    { const now = new Date(); const h = now.getHours();
+      if (h >= 22 || h < 4) { const nd = fmtDate(new Date(now.getTime() - 12 * 3600e3));
+        setStats(prev => prev.nightDates?.[nd] ? prev : (() => { const ns = { ...prev, nightDates: { ...(prev.nightDates || {}), [nd]: 1 as const } }; persistStats(ns); return ns; })());
+      } }
     void savePos(book, ci, si);
     const sents = book.chapters[ci]?.sentences || [];
     if (si >= sents.length) { setPreparing(false); setPlaying(false); finishChapter(book, ci); return; }
@@ -239,14 +250,14 @@ export default function Page() {
     if (!blob && tts.status === 429) showToast(tts.message || "You've used today's listening time. Already-played parts still work.", 'error');
     else if (!blob && tts.status === 401) showToast(tts.message || 'Session expired. Sign in again to use character voices.', 'error');
     if (!blob && !('speechSynthesis' in window)) { setFailedSent(si); setPlaying(false); showToast("Couldn't voice this sentence. Retry.", 'error'); return; }
-    const speakStartedAt = Date.now(); // E-01: credit real playback time, not char estimate
+    speakStartRef.current = Date.now(); // E-01: credit real playback time, not char estimate
     handleRef.current = speakSentence({
       blob, text: sent.text, voice, speed: prefs.speed, lang: sent.lang,
       onEnd: () => {
         if (token !== tokenRef.current) return;
         handleRef.current = null;
         const estSec = sent.text.length / DUR_HINT * 60 / (prefsRef.current.speed || 1);
-        const playedSec = Math.min(Math.max(0, (Date.now() - speakStartedAt) / 1000), estSec * 1.6 + 3);
+        const playedSec = Math.min(Math.max(0, (Date.now() - speakStartRef.current) / 1000), estSec * 1.6 + 3);
         markHeard(sent.text, playedSec);
         setStats(prev => { const ns = { ...prev, totalSentences: prev.totalSentences + 1 }; persistStats(ns); return ns; });
         const next = si + 1;
@@ -292,7 +303,22 @@ export default function Page() {
 
   const togglePlay = () => {
     if (!current) { openBook(sampleBook()); return; }
-    if (playing) { stop(); void savePos(current, chapterIdx, sentIdx); return; }
+    // E-08: true pause/resume mid-sentence when the engine supports it.
+    if (playing && handleRef.current) {
+      handleRef.current.pause();
+      pausedAtRef.current = Date.now();
+      setPlaying(false);
+      void savePos(current, chapterIdx, sentIdx);
+      return;
+    }
+    if (!playing && handleRef.current) {
+      if (handleRef.current.resume()) {
+        speakStartRef.current += Date.now() - pausedAtRef.current; // don't credit paused time (E-01)
+        setPlaying(true);
+        return;
+      }
+      handleRef.current = null; // engine can't resume → restart this sentence below
+    }
     void playFrom(current, chapterIdx, sentIdx);
   };
 
@@ -419,13 +445,20 @@ export default function Page() {
     const max = file.type.startsWith('image/') || ext.startsWith('jp') ? 10 * 1024 * 1024 : 25 * 1024 * 1024;
     if (file.size > max) { setUploadError(`That file is over ${max === 10 * 1024 * 1024 ? '10' : '25'} MB.`); return; }
     setUploadState({ text: 'Checking…', ratio: 0.05 });
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
-      const book = await fileToBook(file, userId, p => setUploadState({ text: p.stage + '…', ratio: p.ratio }));
+      const book = await fileToBook(file, userId, p => setUploadState({ text: p.stage + '…', ratio: p.ratio }), controller.signal);
       if (!book.chapters.length && !(book.pendingPages?.length)) { setUploadError("We couldn't find text here. Scan this page to read it?"); setUploadState(null); return; }
       // Preview before saving (design.md 4 / plan.md 3.3): editable title, chapters, first text.
       setPendingBook(book); setPendingTitle(book.title);
       setUploadState({ text: 'Preview ready', ratio: 1 });
     } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        setUploadState(null); setUploadError('');
+        showToast('Upload cancelled.');
+        return;
+      }
       if (e?.name === 'QuotaExceededError') {
         setUploadError('Your device is out of space. Delete a book to add this one.');
       } else if (e instanceof ExtractError) {
@@ -649,7 +682,7 @@ export default function Page() {
                 <p>Drag &amp; drop your book here<br />or <span className="link" role="button" tabIndex={0} onClick={() => fileRef.current?.click()} onKeyDown={e => { if (e.key === 'Enter') fileRef.current?.click(); }}>choose a file</span></p>
                 <p className="muted">Supported formats: PDF, EPUB, TXT, DOCX, JPG and PNG</p>
               </div>
-              {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span></div>}
+              {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span>{uploadState.ratio < 1 && <button className="btn secondary small" style={{ marginLeft: 10 }} onClick={() => uploadAbortRef.current?.abort()}>Cancel</button>}</div>}
               <p className="fine">Only upload material you have the right to use. Max 25 MB (images 10 MB). Legacy .doc is not supported.</p>
               {uploadError && <div className="error" role="alert">{uploadError}</div>}
               {previewJsx}
@@ -695,7 +728,7 @@ export default function Page() {
             </div>
             <div className="card stat">
               <h3><Icon name="trophy" size={18} /> Your achievements <button className="linklike" onClick={() => show('achievements')}>View all</button></h3>
-              <div className="badges">{ACH.map(a => <div key={a.id} className={`hex ${a.prog(stats) >= a.max ? '' : 'locked'}`} title={`${a.name} — ${a.rule}`}><Icon name={a.icon} size={22} /></div>)}</div>
+              <div className="badges">{ACH.map(a => <div key={a.id} className={`hex ${a.prog(stats, prefs.dailyGoalMin) >= a.max ? '' : 'locked'}`} title={`${a.name} — ${a.rule}`}><Icon name={a.icon} size={22} /></div>)}</div>
             </div>
             <div className="card stat">
               <h3>Next unlock</h3>
@@ -714,7 +747,7 @@ export default function Page() {
             <label>Sort <select value={sort} onChange={e => setSort(e.target.value as 'recent' | 'title')}><option value="recent">Recent</option><option value="title">Title</option></select></label>
             <button className="btn secondary small" onClick={() => fileRef.current?.click()}><Icon name="plus" size={15} /> Add a book</button>
           </div>
-          {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span></div>}
+          {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span>{uploadState.ratio < 1 && <button className="btn secondary small" style={{ marginLeft: 10 }} onClick={() => uploadAbortRef.current?.abort()}>Cancel</button>}</div>}
           {uploadError && <div className="error" role="alert">{uploadError}</div>}
           {previewJsx}
           {books.length === 0
@@ -756,9 +789,9 @@ export default function Page() {
 
         {view === 'achievements' && <>
           <h1 className="page-title">Achievements</h1>
-          <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats) >= a.max; return (
+          <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
             <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
-            <p className="muted">{got ? 'Earned' : `${a.prog(stats)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats) / a.max * 100}%` }} /></div></div>); })}
+            <p className="muted">{got ? 'Earned' : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
           </div>
         </>}
 
@@ -769,9 +802,9 @@ export default function Page() {
             <button role="tab" aria-selected={rewardsTab === 'achievements'} className={rewardsTab === 'achievements' ? 'active' : ''} onClick={() => setRewardsTab('achievements')}>Achievements</button>
           </div>
           {rewardsTab === 'achievements' ? (
-            <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats) >= a.max; return (
+            <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
               <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
-              <p className="muted">{got ? 'Earned' : `${a.prog(stats)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats) / a.max * 100}%` }} /></div></div>); })}
+              <p className="muted">{got ? 'Earned' : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
             </div>
           ) : (
           <div className="card">
@@ -855,21 +888,22 @@ export default function Page() {
             <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><span className={`voice-face ${voiceById(prefs.voice).cls} side-face`}>{voiceById(prefs.voice).short.charAt(0)}</span></div><p>{voiceById(prefs.voice).short} · {voiceById(prefs.voice).desc}</p></aside>
           </div>
           {userScrolled && playing && <button className="btn secondary small back-to-reading" onClick={scrollBackToSentence}>Back to reading position</button>}
-          <div className="player card">
+          <div className={`player card ${playerExpanded ? 'expanded' : ''}`}>
             <button className="round" aria-label="Previous sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1)); }}><Icon name="skipBack" size={19} /></button>
             <button className={`round play big ${preparing ? 'preparing' : ''}`} aria-busy={preparing || undefined} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
             <button className="round" aria-label="Next sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1)); }}><Icon name="skipFwd" size={19} /></button>
             <div className="track grow"><span style={{ width: `${sentences.length ? sentIdx / sentences.length * 100 : 0}%` }} /></div>
             <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} min left</span>
             {voiceMode === 'basic' && <span className="basic-chip" title="Browser voice — free and unlimited">Basic voice</span>}
-            <label>Speed <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
-            <select aria-label="Voice" value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
+            <label className="p-optional">Speed <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
+            <select className="p-optional" aria-label="Voice" value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
               {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ' (locked)'}</option>)}
             </select>
-            <label>Volume <input className="vol" type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label="Volume" onChange={e => { const v = Number(e.target.value); persistPrefs({ ...prefs, volume: v }); setPlayerVolume(v); }} /></label>
-            <button className="round" aria-label="Toggle full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void document.documentElement.requestFullscreen?.().catch(() => {}); }}><Icon name="expand" size={18} /></button>
-            <button className="btn secondary small" onClick={() => void openRecall()}><Icon name="book" size={14} /> Recall check</button>
-            <button className="btn primary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>Done for today</button>
+            <label className="p-optional">Volume <input className="vol" type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label="Volume" onChange={e => { const v = Number(e.target.value); persistPrefs({ ...prefs, volume: v }); setPlayerVolume(v); }} /></label>
+            <button className="round p-optional" aria-label="Toggle full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void document.documentElement.requestFullscreen?.().catch(() => {}); }}><Icon name="expand" size={18} /></button>
+            <button className="btn secondary small p-optional" onClick={() => void openRecall()}><Icon name="book" size={14} /> Recall check</button>
+            <button className="btn primary small p-optional" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>Done for today</button>
+            <button className="btn secondary small p-toggle" aria-expanded={playerExpanded} onClick={() => setPlayerExpanded(v => !v)}>{playerExpanded ? 'Less controls' : 'More controls'}</button>
           </div>
           <p className="fine">Basic voice (browser) is free and unlimited and is labelled as such above. When SARVAM_API_KEY is set on the server, playback uses Sarvam Bulbul per-sentence — pay only for what is heard, replays are cached free. Keys: Space play/pause, ←/→ sentence, F full screen.</p>
         </>}

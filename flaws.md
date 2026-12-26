@@ -55,7 +55,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   silently fell back to Basic voice. `cleanup.ts:39-43`. Needs a hard split fallback
   (spaces/word-boundary) guaranteeing ≤~500.
 
-### F-04 · Chapter detection fails for flowing PDF/DOCX/EPUB text — OPEN
+### F-04 · Chapter detection fails for flowing PDF/DOCX/EPUB text — FIXED
+- **FIXED 26 Dec:** PDF outline → chapters by page range; DOCX heading styles (H1–H3 via mammoth HTML) → chapters; EPUB spine documents → chapters with doc titles; glued headings in flowing text de-glued in `toChapters` (incl. `Chapter 1The…`). Regression-tested (`tests/cleanup.test.ts`).
 - **P1.** (a) Unit probe P6/P7: heading glued to following text (single `\n`, or
   items joined by spaces) never splits chapters. (b) Docx live: heading
   `Chapter One Heading` became a spoken sentence, 1 chapter. (c) EPUB live: `Chapter 1`
@@ -79,7 +80,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
 - **FIXED 26 Dec (d98a297):** abbreviation/initial fragments (`Dr.`, `e.g.`, single capital) re-joined to the following sentence (test-verified).- **P2.** Probe (Node ICU): `Dr. Smith paid…` → `Dr.` is its own sentence, spoken
   alone (merge rule exempts terminal punctuation). Verify in Chrome ICU too; likely same.
 
-### F-08 · Mid-extraction cancel still impossible — OPEN (partial)
+### F-08 · Mid-extraction cancel still impossible — FIXED
+- **FIXED 26 Dec:** AbortSignal threaded through all extractors (checked per PDF page / EPUB doc / stage) + Cancel button on the upload progress; abort shows a quiet “Upload cancelled” toast.
 - **P2.** No AbortSignal through extractors; a 25 MB / 300-page file cannot be
   cancelled (design §10.2). The new preview step adds cancel *after* extraction (§9).
 
@@ -205,13 +207,15 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   xp:100` (chapter bonus only). The demo book can never start a streak or progress
   Mio (15 min) — judges' first loop under-rewards exactly what design §13 wants.
 
-### E-05 · Unlock rules disagree across design.md, plan.md and code
+### E-05 · Unlock rules disagree across design.md, plan.md and code — FIXED
+- **FIXED 26 Dec:** settled in docs/plan.md §23 + docs/design.md §18 row 8 — Mio 30 min, Kaito 3 goal-streak days, Sensei 10 recall correct; `lib/voices.ts` is the single source of truth.
 - **P2.** Design: Mio 30 min, Kaito 3-day streak, Sensei 7-day+90 min, night theme
   at 5 chapters. Plan: 15 min / 3 days / 10 recall / theme at first chapter, 4 voices
   total. Code: 15 min / 3-day *longest* streak / 10 recall, 5 voices, no theme.
   Decision log (§18/§23) is empty. Pick one table and log it.
 
-### E-06 · Achievements: 2 of design's 6 badges missing
+### E-06 · Achievements: 2 of design's 6 badges missing — FIXED
+- **FIXED 26 Dec:** Seven Days (goal-met streak) and Night Owl (5 distinct nights) badges added — all six design.md §13.4 badges now implemented.
 - **P2.** Code has First Page, Bookworm (60 min), Finisher, Good Memory. Missing:
   Seven days (7-day streak) and Night owl (5 sessions after 10 PM) (design §13.4).
   Plan's P2 list differs again (First chapter, Perfect recall) — docs/code mismatch.
@@ -222,7 +226,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   “Open a book first…” because `openRecall` closes over pre-`openBook` state).
   The reader-press-play path works. Needs refs or passing the book explicitly.
 
-### E-08 · Pause is stop-and-restart-the-sentence
+### E-08 · Pause is stop-and-restart-the-sentence — FIXED
+- **FIXED 26 Dec:** true pause/resume for both engines (Sarvam <audio> pause/play; speechSynthesis pause/resume with restart fallback); paused time excluded from credited minutes.
 - **P2.** Pause cancels audio/utterance; resume replays the sentence from the top
   (no offset kept for either engine). Acceptable for TTS units, but the button says
   Pause and the highlight vanishes on pause (see D-11, now marker kept).
@@ -407,9 +412,9 @@ and external (offline = Georgia fallback, by design §8.3 fallback stack).
 Passing: no horizontal overflow at 360/768/1024/1440 (live); bottom-nav offsets the
 sticky player; first-load JS 207 kB (build output).
 Open:
-- **Sticky player height**: 246px of a 640px viewport (38%) at 360px before this
-  pass; volume/fullscreen controls make it wrap taller. Consider collapsing player
-  controls behind the play button on small screens.
+- **Sticky player height**: FIXED 26 Dec — mobile player collapses secondary
+  controls (speed/voice/volume/fullscreen/recall/done) behind a “More controls”
+  toggle (152px at 390px wide, verified live).
 - **`putAudio` loads every cached blob into memory on every sentence** to total
   bytes (`orderBy().toArray()` materialises Blobs) — O(cache) per sentence, up to
   the 200 MB cap. Sum sizes without loading payloads.
