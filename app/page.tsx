@@ -688,7 +688,7 @@ export default function Page() {
       <a className="skip-link" href="#main">Skip to main content</a>
       <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Primary">
         <div className="side-head">
-          <div className="brand"><span className="brand-mark" aria-hidden="true"><Icon name="book" size={22} /></span><span>{APP_NAME}</span></div>
+          <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><span>{APP_NAME}</span></div>
           <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}><Icon name="close" size={16} /></button>
         </div>
         <nav>
@@ -703,7 +703,7 @@ export default function Page() {
       <main id="main" tabIndex={-1}>
         <header className="topbar">
           <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
-          <div className="brand mobile-brand"><span aria-hidden="true"><Icon name="book" size={20} /></span> {APP_NAME}</div>
+          <div className="brand mobile-brand"><img className="brand-logo" src="/logo.svg" alt="" width="30" height="30" /> {APP_NAME}</div>
           <div className="top-actions">
             <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
             <span className="xp" title="Experience points">{stats.xp} XP</span>
@@ -718,7 +718,7 @@ export default function Page() {
 
         {view === 'landing' && (
           <div className="landing">
-            <div className="brand"><span className="brand-mark" aria-hidden="true"><Icon name="book" size={22} /></span><span>{APP_NAME}</span></div>
+            <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><span>{APP_NAME}</span></div>
             <h1>Upload. Listen. Fall in love with books again.</h1>
             <p>Upload a book, paper or report and have it read aloud while the text lights up — then check that you remember it.</p>
             <div className="hero-cta">

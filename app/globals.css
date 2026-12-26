@@ -34,7 +34,7 @@ button,input,select{font:inherit}button{cursor:pointer}:focus-visible{outline:2p
   .app .bottom-nav button span{font-size:.72rem}.app .bottom-nav button.active{color:var(--crimson);box-shadow:inset 0 3px 0 var(--crimson)}
 }
 @media(max-width:767px){.hamburger{display:none!important}.nav-close{display:grid}.nav-backdrop{display:block;position:fixed;inset:0;width:100%;height:100%;background:rgba(33,24,27,.45);border:0;z-index:39}.sidebar{width:min(280px,82vw)}}
-.brand{font-family:"Cormorant Garamond",Georgia,serif;font-size:1.32rem;font-weight:700;display:flex;gap:8px;align-items:center;white-space:nowrap}.brand-mark{color:var(--crimson)}
+.brand{font-family:"Cormorant Garamond",Georgia,serif;font-size:1.32rem;font-weight:700;display:flex;gap:8px;align-items:center;white-space:nowrap}.brand-mark{color:var(--crimson)}.brand-logo{width:34px;height:34px;object-fit:contain;flex:none;border-radius:7px}
 .nav-item{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:999px;padding:10px 14px;font-weight:600;color:var(--ink);min-height:44px}
 .nav-item:hover{background:var(--blush)}.nav-item.active{background:var(--blush);color:var(--crimson-deep)}
 .count{background:var(--crimson);color:#fff;border-radius:999px;padding:0 8px;font-size:.75rem;margin-left:auto}
