@@ -192,6 +192,13 @@ export default function Page() {
       const sb = browserSupabase();
       let resolvedUid = 'guest';
       if (sb) {
+        // Strip OAuth tokens from the URL fragment once supabase-js has stored
+        // the session — tokens in the address bar leak via screenshots/history.
+        setTimeout(() => {
+          if (location.hash.includes('access_token=')) {
+            try { history.replaceState(null, '', location.hash.startsWith('#/') ? location.hash : '#/'); } catch {}
+          }
+        }, 1200);
         const { data } = await sb.auth.getSession();
         if (data.session?.user) {
           resolvedUid = data.session.user.id;
