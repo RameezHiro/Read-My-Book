@@ -209,7 +209,21 @@ export default function Page() {
   const googleSignIn = async () => {
     const sb = browserSupabase();
     if (!sb) { showToast('Google sign-in is not configured yet — continuing as guest (books stay on this device).'); return; }
-    await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin, scopes: 'openid email profile' } });
+    // New Supabase gateway requires ?apikey= on the OAuth authorize redirect
+    // (supabase-js doesn't append it for sb_publishable_ keys → "No API key found").
+    const { data, error } = await sb.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin, scopes: 'openid email profile', skipBrowserRedirect: true },
+    });
+    if (error || !data?.url) { showToast('Could not start Google sign-in. Try again.'); return; }
+    const url = new URL(data.url);
+    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    if (key) url.searchParams.set('apikey', key);
+    // supabase-js rewrites publishable-key auth URLs to /rest/v1/auth/v1/...,
+    // which the new gateway misroutes to PostgREST (PGRST125). The classic
+    // /auth/v1/authorize path 302s to Google correctly (curl-verified).
+    if (url.pathname.startsWith('/rest/v1/')) url.pathname = url.pathname.slice('/rest/v1'.length);
+    window.location.href = url.toString();
   };
 
   /* ---------- player ---------- */

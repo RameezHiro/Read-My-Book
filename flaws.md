@@ -155,6 +155,12 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   playback silently continues in Basic voice forever. Guest mode (no Supabase env)
   shares one `guest` metering bucket for all visitors — protects the key only via the
   in-memory global cap (B-02).
+- **FIXED 26 Dec (OAuth redirect):** with new `sb_publishable_` keys the authorize
+  redirect must carry `?apikey=` (supabase-js 2.121 doesn't append it → “No API key
+  found in request” at `/rest/v1/auth/v1/authorize`). Sign-in now appends it and
+  normalises the path back to `/auth/v1/authorize` (the `/rest/v1/` rewrite is
+  misrouted to PostgREST, PGRST125); verified live redirect reaches
+  `accounts.google.com` with the project's client_id.
 
 ### B-10 · Recall server path strips fields the plan requires
 - **P2.** `sarvamRecall` drops `explanation` + source sentence ID, no 6,000-char cap
