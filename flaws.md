@@ -6,6 +6,9 @@ Skills used: `qa-game` / `game-qa` (browser/CDP patterns), `web-game-playtest`
 (real-input browser playtest), `review-game` (architecture), `design-game` /
 `game-designer` (visual audit), `game-ui-ux` (focus/anchors/scaling).
 
+> **Maintenance rule (owner instruction, 26 Dec 2026):** whenever a flaw listed here
+> is fixed, mark it `FIXED` in this file in the same commit, with date + commit hash.
+
 **Scope of fixes in this pass:** design/UI/UX flaws only, plus one client-side
 drive-by (PDF worker, §2 F-01) that blocked verifying everything else. **No backend
 files were changed** (`lib/server/**`, `app/api/**`, `supabase/**` untouched) — those
@@ -38,16 +41,16 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   `workerSrc='/pdf.worker.min.mjs'`. Re-verified live (worker 200, PDF extracts).
   Keep the public copy in sync with the `pdfjs-dist` version (comment in `extract.ts`).
 
-### F-02 · Cleanup deletes legitimate repeated lines (data loss) — OPEN
-- **P0/P1.** `cleanText` strips any line <80 chars repeated >3× because
+### F-02 · Cleanup deletes legitimate repeated lines (data loss) — FIXED
+- **FIXED 26 Dec (d98a297):** headers/footers stripped only at real page edges (`\f` pages, ≥60% of pages); no page boundaries → nothing stripped. Regression tests added (`tests/cleanup.test.ts`, 13 tests).- **P0/P1.** `cleanText` strips any line <80 chars repeated >3× because
   `totalPages` is computed from `\f` formfeeds the PDF path never emits (=1), so
   `count >= totalPages*0.6` is almost always true. Probe: 6× `He nodded slowly.` →
   **all six deleted**. Live: uploaded `chapters.txt` with that line ×5 — reader
   shows none of them. Any repeated short line ( dialogue beats, refrains, list items)
   silently vanishes from the book. `lib/extract/cleanup.ts:16-20`.
 
-### F-03 · Sentences over the 400-char split target can exceed the 600-char server limit — OPEN
-- **P1.** Probe: 700-char sentence with no `,;—` → returned as one 700-char sentence
+### F-03 · Sentences over the 400-char split target can exceed the 600-char server limit — FIXED
+- **FIXED 26 Dec (d98a297):** hard-split fallback at last space ≤380 when no punctuation cut exists; every sentence ≤400 chars (test-verified).- **P1.** Probe: 700-char sentence with no `,;—` → returned as one 700-char sentence
   (cut search gives up below index 80). Server rejects >600 (`TOO_LONG`), client
   silently fell back to Basic voice. `cleanup.ts:39-43`. Needs a hard split fallback
   (spaces/word-boundary) guaranteeing ≤~500.
@@ -61,8 +64,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   headings read aloud as sentences. Heading styles (DOCX), PDF outline, EPUB spine/nav
   are never used (`extract.ts`), contrary to plan §8.2.
 
-### F-05 · EPUB: second spine document silently dropped (observed live) — OPEN
-- **P1.** Minimal 2-document EPUB fixture → reader shows only doc 1 (2 sentences).
+### F-05 · EPUB: second spine document silently dropped (observed live) — FIXED
+- **FIXED 26 Dec (d98a297):** OPF parsed as XML (not regex), hrefs path-normalised (`./`, `../`, %-encoding), all-documents fallback if spine unresolved. Verified end-to-end with a generated 2-document EPUB fixture (both documents in reader).- **P1.** Minimal 2-document EPUB fixture → reader shows only doc 1 (2 sentences).
   Cause not isolated (silent `continue`s in `extractEpub` on missing file/body);
   either way a whole chapter can vanish with no error. Also corrupt/non-EPUB zip
   reports “This book is copy protected” (wrong message).
@@ -71,8 +74,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
 - **P2.** A binary `.exe` renamed `.txt` is accepted and “read” as one garbage
   sentence (live). No content sniffing / decode sanity check. `.md` correctly rejected.
 
-### F-07 · Sentence splitter fragments abbreviations — OPEN
-- **P2.** Probe (Node ICU): `Dr. Smith paid…` → `Dr.` is its own sentence, spoken
+### F-07 · Sentence splitter fragments abbreviations — FIXED
+- **FIXED 26 Dec (d98a297):** abbreviation/initial fragments (`Dr.`, `e.g.`, single capital) re-joined to the following sentence (test-verified).- **P2.** Probe (Node ICU): `Dr. Smith paid…` → `Dr.` is its own sentence, spoken
   alone (merge rule exempts terminal punctuation). Verify in Chrome ICU too; likely same.
 
 ### F-08 · Mid-extraction cancel still impossible — OPEN (partial)
@@ -81,7 +84,8 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
 
 ## 2. Backend / API / metering / auth flaws — OPEN, for the backend owner
 
-### B-01 · Server TTS does not check voice unlocks
+### B-01 · Server TTS does not check voice unlocks — FIXED
+- **FIXED 26 Dec (d98a297):** `/api/tts` now rejects locked voices server-side (`403 VOICE_LOCKED`, unlocks from server state); the Settings “preview all voices” demo switch sends an explicit `x-demo-voices: 1` header (documented exception).
 - **P0 (monetisation/integrity).** `POST /api/tts` with locked `mio`/`sensei` as a
   fresh guest reached upstream (dummy-key test: `502 UPSTREAM_BUSY`), identical to
   starter `hana`; unknown voice correctly got `403 VOICE_LOCKED`. Plan §10.3/§19
@@ -96,13 +100,15 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   committed/released in DB. Client unlocks are decided from `localStorage`, ignoring
   the server's `newUnlocks` — two divergent sources of truth. Plan §14 not met.
 
-### B-03 · `/api/activity` trusts the client
+### B-03 · `/api/activity` trusts the client — FIXED (validation/caps)
+- **FIXED (validation) 26 Dec (d98a297):** strict type/range validation (400 on invalid), `recallCorrect` ≤3/request and ≤30/day/user credited. Server-issued recall tokens (full verification) still future work.
 - **P1.** `recallCorrect` accepted uncapped with invented IDs (live: 3/3 accepted,
   no questions ever issued). Seconds are wall-clock capped per call (3600→60 first
   call ✓) but a 0-second post still creates a streak day (see E-02). Dedup map also
   survives `DELETE /api/me`, so re-posting a pre-delete `sectionId` credits 0 forever.
 
-### B-04 · `/api/me` PATCH is mass-assignment
+### B-04 · `/api/me` PATCH is mass-assignment — FIXED
+- **FIXED 26 Dec (d98a297):** `sanitizePrefs` allow-list (language/voice_id/speed/daily_goal_min/recall_on/display_name/a11y_json) with type + range validation; unknown fields dropped, never stored. Unit-tested (`tests/security.test.ts`).
 - **P1.** Arbitrary JSON keys are stored (live: `{"speed":99,"evil":"field","role":"admin"}`
   persisted). With Supabase service-role upsert `{user_id, ...body}` the body can even
   override `user_id`. Needs an allow-list + validation.
@@ -122,12 +128,14 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   check `sarvamConfigured` (500 generic vs POST's clean 503) and has no job ownership.
   (e) Client polls only 24 s then tells the user to retry — each retry burns another page.
 
-### B-07 · Client pollutes the activity API with book text
+### B-07 · Client pollutes the activity API with book text — FIXED
+- **FIXED 26 Dec (d98a297):** activity `sectionId` is now a djb2 hash of the sentence; no book text leaves the device via this route.
 - **P2 (privacy).** Every credited minute POSTs `sectionId: text.slice(0,80)` — book
   text leaves the device undisclosed (privacy statement covers TTS/OCR only) and can
   land in server logs, against plan §16.
 
-### B-08 · Error-code contract is inconsistent
+### B-08 · Error-code contract is inconsistent — FIXED
+- **FIXED 26 Dec (d98a297):** metering returns `TOO_LONG` (was `DAILY_CAP`) for >600 chars; `/api/tts` validates input before the not-configured 503, so codes are branchable per plan §15.
 - **P2.** >600 chars returns `DAILY_CAP` from metering (route's own check returns
   `TOO_LONG`); empty recall → `TOO_LONG`; not-configured → `UPSTREAM_FAILED`; OCR
   oversize → `TOO_LONG`. Plan §15 defines the code set; clients can't branch reliably.
@@ -477,7 +485,7 @@ Files: `app/page.tsx`, `app/globals.css`, `app/layout.tsx`, `app/icon.svg` (new)
    sending book text in `sectionId`, B-11 Next upgrade.
 2. **Extraction:** F-02 repeated-line deletion (guard with page-count/formfeed or
    positional header/footer detection), F-03 hard ≤500 split, F-04 heading/outline/
-   spine chapter sources, F-05 EPUB silent-drop, F-07 abbreviation handling.
+   spine chapter sources, ~~F-05 EPUB silent-drop~~ FIXED (d98a297), ~~F-07 abbreviation handling~~ FIXED (d98a297).
    Add the plan §19 fixture matrix (two-column paper, 300-page book, angled photo…)
    as automated tests — currently only cleanup unit tests exist (9).
 3. **Economy:** E-01 credit real playback time (audio `currentTime`/utterance timing,
