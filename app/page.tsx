@@ -9,9 +9,23 @@ import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
 import { DEFAULT_PREFS } from '@/lib/types';
 import { APP_NAME } from '@/lib/brand';
-import Icon from '@/components/icons';
+import Icon, { GoogleG } from '@/components/icons';
 
 type View = 'landing' | 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
+
+// Google sign-in action: official G logo + label. In the navbar the label is
+// responsive — "Sign in" below 640px, "Continue with Google" from 640px up
+// (CSS .g-short/.g-full in globals.css). Same OAuth handler in every spot.
+function GoogleSignInButton({ onClick, navbar = false, className = '', style }: { onClick: () => void; navbar?: boolean; className?: string; style?: React.CSSProperties }) {
+  return (
+    <button type="button" className={`btn secondary google-btn${navbar ? ' google-nav' : ''}${className ? ` ${className}` : ''}`} style={style} onClick={onClick}>
+      <GoogleG size={18} />
+      {navbar
+        ? <><span className="g-short">Sign in</span><span className="g-full">Continue with Google</span></>
+        : <span>Continue with Google</span>}
+    </button>
+  );
+}
 interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; nightDates?: Record<string, 1>; }
 const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {}, nightDates: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -174,6 +188,9 @@ export default function Page() {
   useEffect(() => {
     const onPop = () => void applyHash();
     window.addEventListener('popstate', onPop);
+    // Apply a deep-linked view (#/home, #/library, …) on first load too —
+    // popstate alone never fires for the URL the page was opened with.
+    void applyHash();
     return () => window.removeEventListener('popstate', onPop);
   }, [applyHash]);
 
@@ -708,9 +725,9 @@ export default function Page() {
             <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
             <span className="xp" title="Experience points">{stats.xp} XP</span>
             {supabaseConfigured() && !userEmail
-              ? <button className="btn secondary small" onClick={googleSignIn}>Continue with Google</button>
-              : <span className="muted">{userEmail || 'Guest'}</span>}
-            <button className="icon-btn" aria-label="Notifications" title="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}><Icon name="bell" size={19} /></button>
+              ? <GoogleSignInButton onClick={googleSignIn} navbar />
+              : <span className="muted account-nav-email" title={userEmail || 'Guest'}>{userEmail || 'Guest'}</span>}
+            <button className="icon-btn bell-btn" aria-label="Notifications" title="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}><Icon name="bell" size={19} /></button>
             <button className="avatar" aria-label="Profile and settings" title={`${prefs.name} — profile & settings`} onClick={() => show('settings')}>{(prefs.name || 'R').trim().charAt(0).toUpperCase()}</button>
           </div>
         </header>
@@ -724,7 +741,7 @@ export default function Page() {
             <div className="hero-cta">
               <button className="btn primary" autoFocus onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try a sample chapter</button>
               {supabaseConfigured()
-                ? <button className="btn secondary" onClick={googleSignIn}>Continue with Google</button>
+                ? <GoogleSignInButton onClick={googleSignIn} />
                 : <button className="btn secondary" onClick={() => setView('home')}>Open the app</button>}
             </div>
             <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
@@ -911,6 +928,18 @@ export default function Page() {
         {view === 'settings' && <>
           <h1 className="page-title">Settings</h1>
           <form className="card form form-wide" onSubmit={e => e.preventDefault()}>
+            {userEmail ? (
+              <div className="account-card" role="status">
+                <div className="account-provider"><GoogleG size={18} /><span>Google account</span></div>
+                <strong className="account-email">{userEmail}</strong>
+                <span className="account-state">Signed in</span>
+              </div>
+            ) : (
+              <div className="account-card account-card-guest" role="status">
+                <strong>No account connected</strong>
+                <span className="muted">Sign in with Google to sync progress across devices.</span>
+              </div>
+            )}
             <div className="form-grid">
               <label>Display name <input name="name" type="text" defaultValue={prefs.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== prefs.name) applyPrefs({ name: v }); }} /></label>
               <label>What you read <select value={prefs.readKind} onChange={e => applyPrefs({ readKind: e.target.value })}><option value="fiction">Fiction</option><option value="non-fiction">Non-fiction</option><option value="textbooks">Textbooks</option><option value="research">Research papers</option><option value="reports">Reports</option></select></label>
@@ -929,7 +958,7 @@ export default function Page() {
             <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
             {supabaseConfigured()
               ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setUserEmail(''); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
-              : <button className="btn secondary" type="button" onClick={googleSignIn}>Continue with Google</button>}
+              : <GoogleSignInButton onClick={googleSignIn} />}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
             {!showDelete
               ? <button className="btn danger-ghost" type="button" onClick={() => setShowDelete(true)}>Delete my account</button>
@@ -1027,7 +1056,7 @@ export default function Page() {
             </div>
           </form>
           <button className="btn secondary small" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }} style={{ marginTop: 8 }}><Icon name="play" size={14} /> Try the sample chapter instead</button>
-          <button className="btn secondary small" onClick={googleSignIn} style={{ marginTop: 8, marginLeft: 8 }}>Continue with Google</button>
+          <GoogleSignInButton onClick={googleSignIn} className="small" style={{ marginTop: 8, marginLeft: 8 }} />
           <p className="fine">Your books stay on this device. We only send the sentences you listen to, so they can be voiced.</p>
         </div>
       </div>}
