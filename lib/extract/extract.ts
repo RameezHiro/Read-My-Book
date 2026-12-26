@@ -13,8 +13,11 @@ export async function extractTxt(f: File): Promise<string> { return f.text(); }
 
 export async function extractPdf(f: File, onP: (i: number, n: number) => void): Promise<{ text: string; pendingPages: number[] }> {
   const pdfjs = await import('pdfjs-dist');
-  const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  // Worker is served verbatim from public/: the `?url` import resolves to a
+  // non-string under Next's webpack config ("Invalid workerSrc type"), and
+  // bundling it via new URL(...) makes the minifier choke on the .mjs worker.
+  // Keep public/pdf.worker.min.mjs in sync with the pdfjs-dist version.
+  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
   let pdf;
   try { pdf = await pdfjs.getDocument({ data: await f.arrayBuffer() }).promise; }
   catch (e: any) { if (/password/i.test(String(e?.message || e))) throw new ExtractError('password'); throw e; }
@@ -73,8 +76,7 @@ export async function extractEpub(f: File, onP: (i: number, n: number) => void):
 /** Render one PDF page to JPEG (~1800px long edge) for lazy OCR (plan.md 8.4). */
 export async function renderPdfPageJpeg(file: Blob, pageNum: number): Promise<Blob> {
   const pdfjs = await import('pdfjs-dist');
-  const worker = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = worker;
+  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'; // served from public/ (see extractPdf)
   const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   const page = await pdf.getPage(pageNum);
   const vp = page.getViewport({ scale: 1 });

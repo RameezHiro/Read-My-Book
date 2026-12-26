@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, listBooks } from '@/lib/db';
 import { fileToBook, renderPdfPageJpeg, sampleBook, ExtractError } from '@/lib/extract/extract';
 import { cleanText, splitSentences, uid } from '@/lib/extract/cleanup';
-import { fetchTtsBlob, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, type SpeakHandle } from '@/lib/player';
+import { fetchTts, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, setPlayerVolume, storageBytes, type SpeakHandle } from '@/lib/player';
 import { api, browserSupabase, supabaseConfigured } from '@/lib/supabase-browser';
 import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
@@ -11,7 +11,7 @@ import { DEFAULT_PREFS } from '@/lib/types';
 import { APP_NAME } from '@/lib/brand';
 import Icon from '@/components/icons';
 
-type View = 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
+type View = 'landing' | 'home' | 'library' | 'achievements' | 'rewards' | 'settings' | 'reader';
 interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; }
 const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -57,6 +57,30 @@ export default function Page() {
   const [navOpen, setNavOpen] = useState(false);
   const [userId, setUserId] = useState('guest');
   const [userEmail, setUserEmail] = useState('');
+  const [toastKind, setToastKind] = useState<'info' | 'error'>('info');
+  const [preparing, setPreparing] = useState(false);
+  const [failedSent, setFailedSent] = useState(-1);
+  const [voiceMode, setVoiceMode] = useState<'sarvam' | 'basic'>('basic');
+  const [hasStarted, setHasStarted] = useState(false);
+  const [userScrolled, setUserScrolled] = useState(false);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [unlockToast, setUnlockToast] = useState<string | null>(null);
+  const [petals, setPetals] = useState<number[]>([]);
+  const [pendingBook, setPendingBook] = useState<Book | null>(null);
+  const [pendingTitle, setPendingTitle] = useState('');
+  const [obVoice, setObVoice] = useState('hana');
+  const [obName, setObName] = useState('');
+  const [rewardsTab, setRewardsTab] = useState<'rewards' | 'achievements'>('rewards');
+  const [storageMb, setStorageMb] = useState<number | null>(null);
+  const [showDelete, setShowDelete] = useState(false);
+  const [delText, setDelText] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const userScrolledRef = useRef(false);
+  const landingSeenRef = useRef(false);
+  const prevUnlockedRef = useRef<Set<string> | null>(null);
 
   const handleRef = useRef<SpeakHandle | null>(null);
   const tokenRef = useRef(0);
@@ -65,10 +89,21 @@ export default function Page() {
   const toastT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const showToast = useCallback((m: string) => { setToast(m); if (toastT.current) clearTimeout(toastT.current); toastT.current = setTimeout(() => setToast(''), 4000); }, []);
+  const showToast = useCallback((m: string, kind: 'info' | 'error' = 'info') => {
+    setToast(m); setToastKind(kind);
+    if (toastT.current) clearTimeout(toastT.current);
+    if (kind === 'info') toastT.current = setTimeout(() => setToast(''), 4000);
+  }, []);
 
   const persistStats = useCallback((s: Stats) => { setStats(s); try { localStorage.setItem('readora-stats', JSON.stringify(s)); } catch {} }, []);
   const persistPrefs = useCallback((p: Prefs) => { setPrefs(p); try { localStorage.setItem('readora-prefs', JSON.stringify(p)); } catch {} }, []);
+
+  // Settings apply immediately on change — no Save button, no extra clicks.
+  const applyPrefs = (patch: Partial<Prefs>) => {
+    const np: Prefs = { ...prefs, ...patch, onboardingDone: true };
+    persistPrefs(np);
+    void api('/api/me', { method: 'PATCH', body: JSON.stringify({ language: np.language, voice_id: np.voice, speed: np.speed, daily_goal_min: np.dailyGoalMin, recall_on: np.recallOn }) }).catch(() => {});
+  };
 
   const unlocked = useCallback((vId: string) => {
     const v = voiceById(vId);
@@ -92,6 +127,7 @@ export default function Page() {
   useEffect(() => {
     try { const p = JSON.parse(localStorage.getItem('readora-prefs') || 'null'); if (p) setPrefs({ ...DEFAULT_PREFS, ...p }); } catch {}
     try { const s = JSON.parse(localStorage.getItem('readora-stats') || 'null'); if (s) setStats({ ...emptyStats(), ...s }); } catch {}
+    setPrefsLoaded(true);
     (async () => {
       const sb = browserSupabase();
       if (sb) {
@@ -112,8 +148,32 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => { if (prefs.onboardingDone === false && view === 'home') { const t = setTimeout(() => setShowOnboarding(true), 600); return () => clearTimeout(t); } }, [prefs.onboardingDone, view]);
+  // First visit: landing first (design.md 10.1); onboarding after entering the app.
+  useEffect(() => { if (prefsLoaded && !prefs.onboardingDone && view === 'home' && !landingSeenRef.current) { landingSeenRef.current = true; setView('landing'); } }, [prefsLoaded, prefs.onboardingDone, view]);
+  useEffect(() => { if (prefs.onboardingDone === false && view === 'home' && landingSeenRef.current) { const t = setTimeout(() => setShowOnboarding(true), 600); return () => clearTimeout(t); } }, [prefs.onboardingDone, view]);
   useEffect(() => { document.documentElement.style.setProperty('--read-scale', String(prefs.textScale)); }, [prefs.textScale]);
+  useEffect(() => { document.documentElement.style.setProperty('--read-font', prefs.readingFont === 'sans' ? '"Atkinson Hyperlegible", "Noto Serif Devanagari", system-ui, sans-serif' : '"Source Serif 4", "Noto Serif Devanagari", Georgia, serif'); }, [prefs.readingFont]);
+  useEffect(() => { document.documentElement.dataset.motion = prefs.reduceMotion ? 'reduced' : 'full'; }, [prefs.reduceMotion]);
+  useEffect(() => { setPlayerVolume(prefs.volume ?? 1); }, [prefs.volume]);
+  useEffect(() => {
+    const apply = () => { document.documentElement.dataset.theme = (prefs.theme === 'dark' || (prefs.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) ? 'dark' : 'light'; };
+    apply();
+    if (prefs.theme !== 'system') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [prefs.theme]);
+  useEffect(() => { if (view === 'settings') storageBytes(userId).then(b => setStorageMb(b / 1048576)).catch(() => setStorageMb(0)); }, [view, userId]);
+  // Unlock moment: toast at the next pause (design.md 4/14), tap to preview.
+  useEffect(() => {
+    const now = new Set(VOICES.filter(v => unlocked(v.id)).map(v => v.id));
+    const prev = prevUnlockedRef.current; prevUnlockedRef.current = now;
+    if (!prev) return;
+    const fresh = VOICES.find(v => now.has(v.id) && !prev.has(v.id));
+    if (fresh && !playing) setUnlockToast(fresh.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocked, playing]);
+  useEffect(() => { if (!unlockToast) return; const t = setTimeout(() => setUnlockToast(null), 10000); return () => clearTimeout(t); }, [unlockToast]);
 
   const googleSignIn = async () => {
     const sb = browserSupabase();
@@ -125,6 +185,7 @@ export default function Page() {
   const stop = useCallback((clearPlaying = true) => {
     tokenRef.current++;
     handleRef.current?.stop(); handleRef.current = null;
+    setPreparing(false);
     if (clearPlaying) setPlaying(false);
   }, []);
 
@@ -137,16 +198,22 @@ export default function Page() {
   const playFrom = useCallback(async (book: Book, ci: number, si: number) => {
     stop(false);
     const token = ++tokenRef.current;
-    setCurrent(book); setChapterIdx(ci); setSentIdx(si); setPlaying(true);
+    setCurrent(book); setChapterIdx(ci); setSentIdx(si); setPlaying(true); setHasStarted(true); setPreparing(true); setFailedSent(-1);
     void savePos(book, ci, si);
     const sents = book.chapters[ci]?.sentences || [];
-    if (si >= sents.length) { setPlaying(false); finishChapter(book, ci); return; }
+    if (si >= sents.length) { setPreparing(false); setPlaying(false); finishChapter(book, ci); return; }
     const voice = voiceById(prefs.voice);
     const sent = sents[si];
     // prefetch exactly one ahead (plan.md 10.1.3)
     prefetchOneAhead(userId, sents[si + 1]?.text, voice, sent.lang);
-    const blob = await fetchTtsBlob(userId, sent.text, voice, sent.lang).catch(() => null);
+    const tts = await fetchTts(userId, sent.text, voice, sent.lang).catch(() => ({ blob: null, status: 0 } as { blob: Blob | null; status: number; message?: string }));
     if (token !== tokenRef.current) return;
+    setPreparing(false);
+    const blob = tts.blob;
+    setVoiceMode(blob ? 'sarvam' : 'basic');
+    if (!blob && tts.status === 429) showToast(tts.message || "You've used today's listening time. Already-played parts still work.", 'error');
+    else if (!blob && tts.status === 401) showToast(tts.message || 'Session expired. Sign in again to use character voices.', 'error');
+    if (!blob && !('speechSynthesis' in window)) { setFailedSent(si); setPlaying(false); showToast("Couldn't voice this sentence. Retry.", 'error'); return; }
     handleRef.current = speakSentence({
       blob, text: sent.text, voice, speed: prefs.speed, lang: sent.lang,
       onEnd: () => {
@@ -191,6 +258,65 @@ export default function Page() {
     void playFrom(current, chapterIdx, sentIdx);
   };
 
+  // Keyboard shortcuts (design.md 10.5): Space play/pause, ←/→ sentence, F fullscreen.
+  useEffect(() => {
+    if (view !== 'reader' || !current) return;
+    const sentsLen = current.chapters[chapterIdx]?.sentences.length || 0;
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || t.closest('input, select, textarea, [contenteditable="true"]')) return;
+      if (showOnboarding || recallQs) return;
+      if (e.key === 'f' || e.key === 'F') {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        else void document.documentElement.requestFullscreen?.().catch(() => {});
+        return;
+      }
+      if (e.key === ' ') {
+        if (t.closest('button') || t.closest('.sent')) return; // native button / sentence activation handles it
+        e.preventDefault(); togglePlay();
+        return;
+      }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        const delta = e.key === 'ArrowRight' ? 1 : -1;
+        const next = Math.min(Math.max(0, sentIdx + delta), Math.max(0, sentsLen - 1));
+        if (next === sentIdx) return;
+        e.preventDefault();
+        userScrolledRef.current = false; setUserScrolled(false);
+        if (playing) void playFrom(current, chapterIdx, next);
+        else { setSentIdx(next); setHasStarted(true); void savePos(current, chapterIdx, next); }
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, current, chapterIdx, sentIdx, playing, showOnboarding, recallQs]);
+
+  // Manual scroll during playback pauses auto-follow (design.md 10.4).
+  useEffect(() => {
+    if (view !== 'reader' || !playing) return;
+    const onScrollIntent = () => { userScrolledRef.current = true; setUserScrolled(true); };
+    window.addEventListener('wheel', onScrollIntent, { passive: true });
+    window.addEventListener('touchmove', onScrollIntent, { passive: true });
+    return () => { window.removeEventListener('wheel', onScrollIntent); window.removeEventListener('touchmove', onScrollIntent); };
+  }, [view, playing]);
+
+  const scrollBackToSentence = useCallback(() => {
+    userScrolledRef.current = false; setUserScrolled(false);
+    document.querySelector('.reader-text .sent.current')?.scrollIntoView({ block: 'center', behavior: prefs.reduceMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }, [prefs.reduceMotion]);
+
+  // Shared dialog behaviour: Escape closes, Tab is trapped inside the modal.
+  const modalKey = (close: () => void) => (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key !== 'Tab') return;
+    const root = e.currentTarget as HTMLElement;
+    const els = Array.from(root.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(el => el.offsetParent !== null || el === document.activeElement);
+    if (!els.length) return;
+    const first = els[0], last = els[els.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+
   /* ---------- recall (Sarvam 105B when configured, local cloze otherwise) ---------- */
   const makeLocalRecall = (sents: string[]) => {
     const pool = sents.filter(s => s.split(/\s+/).length >= 10);
@@ -229,6 +355,7 @@ export default function Page() {
   /* ---------- books ---------- */
   const openBook = (book: Book) => {
     stop();
+    setHasStarted(false); setFailedSent(-1); userScrolledRef.current = false; setUserScrolled(false);
     setCurrent(book);
     const ci = book.pos?.chapter || 0, si = book.pos?.sentence || 0;
     setChapterIdx(ci); setSentIdx(si);
@@ -246,23 +373,36 @@ export default function Page() {
     setUploadState({ text: 'Checking…', ratio: 0.05 });
     try {
       const book = await fileToBook(file, userId, p => setUploadState({ text: p.stage + '…', ratio: p.ratio }));
-      if (!book.chapters.length && !(book.pendingPages?.length)) { setUploadError("We couldn't find text here."); return; }
-      await db.books.put(book);
-      setBooks(prev => [book, ...prev.filter(b => b.id !== book.id)]);
-      setUploadState({ text: 'Saved ✓', ratio: 1 });
-      setTimeout(() => setUploadState(null), 600);
-      showToast(`“${book.title}” added to your library.`);
-      openBook(book);
-    } catch (e) {
-      if (e instanceof ExtractError) {
+      if (!book.chapters.length && !(book.pendingPages?.length)) { setUploadError("We couldn't find text here. Scan this page to read it?"); setUploadState(null); return; }
+      // Preview before saving (design.md 4 / plan.md 3.3): editable title, chapters, first text.
+      setPendingBook(book); setPendingTitle(book.title);
+      setUploadState({ text: 'Preview ready', ratio: 1 });
+    } catch (e: any) {
+      if (e?.name === 'QuotaExceededError') {
+        setUploadError('Your device is out of space. Delete a book to add this one.');
+      } else if (e instanceof ExtractError) {
         setUploadError(e.code === 'password' ? 'This PDF is password protected. Upload an unlocked copy.'
           : e.code === 'bad-epub' ? "This book is copy protected, so we can't read it."
           : e.code === 'unsupported' ? "This file type isn't supported. Use TXT, PDF, EPUB, DOCX or JPG."
-          : "We couldn't find text here. If this is a scan, use “Read scanned page” in the reader once a Sarvam key is configured.");
+          : "We couldn't find text here. Scan this page to read it?");
       } else { console.error(e); setUploadError('Couldn’t read that file. Try another copy, or a TXT export.'); }
       setUploadState(null);
     }
   };
+
+  const confirmPreview = async () => {
+    if (!pendingBook) return;
+    const book = { ...pendingBook, title: pendingTitle.trim() || pendingBook.title };
+    try { await db.books.put(book); } catch (e: any) {
+      setUploadError(e?.name === 'QuotaExceededError' ? 'Your device is out of space. Delete a book to add this one.' : 'Could not save this book on this device.');
+      return;
+    }
+    setBooks(prev => [book, ...prev.filter(b => b.id !== book.id)]);
+    setPendingBook(null); setUploadState(null);
+    showToast(`“${book.title}” added to your library.`);
+    openBook(book);
+  };
+  const cancelPreview = () => { setPendingBook(null); setUploadState(null); setUploadError(''); };
 
   /* ---------- lazy OCR (one page, on reach — plan.md 8.4) ---------- */
   const ocrPage = async (pageNum: number) => {
@@ -280,7 +420,7 @@ export default function Page() {
         await new Promise(res => setTimeout(res, 2000));
         const s = await (await api(`/api/ocr?jobId=${encodeURIComponent(d.jobId)}`)).json();
         if (s.text) text = s.text;
-        else if (s.status && /fail|error/i.test(s.status)) throw new Error('OCR failed for this page — retake it in better light.');
+        else if (s.status && /fail|error/i.test(s.status)) throw new Error('The photo is hard to read. Retake it in better light.');
       }
       if (!text) throw new Error('OCR is still processing — try again in a moment.');
       const book = { ...current };
@@ -292,7 +432,7 @@ export default function Page() {
       if (book.id !== 'sample') await db.books.put(book);
       setBooks(prev => prev.map(b => (b.id === book.id ? book : b)));
       showToast(`Page ${pageNum} read (${sents.length} sentences).`);
-    } catch (e: any) { showToast(e?.message || 'Couldn’t read that page.'); }
+    } catch (e: any) { showToast(e?.message || 'Couldn’t read that page.', 'error'); }
     finally { setOcrBusy(null); }
   };
 
@@ -307,34 +447,65 @@ export default function Page() {
 
   const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); };
 
-  const previewVoice = (vId: string) => {
+  const previewVoice = (vId: string, select = true) => {
     if (!unlocked(vId)) { showToast(`Locked — ${voiceById(vId).short}: ${unlockLabel(vId)}.`); return; }
-    persistPrefs({ ...prefs, voice: vId });
+    if (select) persistPrefs({ ...prefs, voice: vId });
     const v = voiceById(vId);
     if ('speechSynthesis' in window) {
       speechSynthesis.cancel();
+      setPreviewingId(vId);
       const u = new SpeechSynthesisUtterance('Hello! I would love to read with you today.');
       const bv = pickBrowserVoice(v, prefs.language);
       if (bv) u.voice = bv;
       u.lang = bv?.lang || prefs.language;
-      u.pitch = browserPitch(v); u.rate = v.rate * (prefs.speed || 1);
+      u.pitch = browserPitch(v); u.rate = v.rate * (prefs.speed || 1); u.volume = prefs.volume ?? 1;
+      u.onend = () => setPreviewingId(cur => (cur === vId ? null : cur));
+      u.onerror = () => setPreviewingId(cur => (cur === vId ? null : cur));
       speechSynthesis.speak(u);
     }
   };
 
-  const clearData = async () => {
-    if (!confirm('Remove all books and progress from this device?')) return;
+  const clearLocalData = async () => {
     await db.books.clear(); await db.audioCache.clear(); await db.positions.clear();
     setBooks([]); persistStats(emptyStats()); setCurrent(null); setView('home');
     showToast('Local data cleared.');
+  };
+  const clearData = async () => {
+    if (!confirm('Remove all books and progress from this device?')) return;
+    await clearLocalData();
   };
 
   const goPage = async (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click(); } };
 
   const sample = useMemo(() => sampleBook(), []);
 
+  const previewJsx = pendingBook && (
+    <div className="preview-card" role="group" aria-label="Upload preview">
+      <strong>Preview before saving</strong>
+      <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginTop: 8 }}>Title
+        <input type="text" value={pendingTitle} onChange={e => setPendingTitle(e.target.value)} />
+      </label>
+      <p className="muted" style={{ marginTop: 8 }}>
+        {pendingBook.format.toUpperCase()} · {pendingBook.chapters.length} chapter(s) · detected language:{' '}
+        {pendingBook.chapters.flatMap(c => c.sentences)[0]?.lang === 'hi-IN' ? 'Hindi' : 'English'}
+        {pendingBook.pendingPages?.length ? ` · ${pendingBook.pendingPages.length} scanned page(s) read on reach` : ''}
+      </p>
+      {pendingBook.chapters.length > 1 && <ol className="muted">{pendingBook.chapters.slice(0, 8).map(c => <li key={c.id}>{c.title}</li>)}</ol>}
+      <p style={{ marginTop: 6 }}>{pendingBook.chapters.flatMap(c => c.sentences).slice(0, 2).map(s => s.text).join(' ') || 'No text yet — scanned pages are read when you reach them.'}</p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+        <button className="btn primary small" onClick={() => void confirmPreview()}>Add to library</button>
+        <button className="btn secondary small" onClick={cancelPreview}>Cancel</button>
+      </div>
+    </div>
+  );
+
+  const isSampleCurrent = current?.id === 'sample';
+  const sampleSentLen = sample.chapters[0].sentences.length;
+  const sampleChars = sample.chapters[0].sentences.reduce((a, s) => a + s.text.length, 0);
+
   return (
-    <div className="app">
+    <div className={`app view-${view}`}>
+      <a className="skip-link" href="#main">Skip to main content</a>
       <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Primary">
         <div className="side-head">
           <div className="brand"><span className="brand-mark" aria-hidden="true"><Icon name="book" size={22} /></span><span>{APP_NAME}</span></div>
@@ -345,16 +516,17 @@ export default function Page() {
             <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} onClick={() => show(v)}><Icon name={icon} size={18} /> {label}{v === 'library' && <span className="count">{books.length}</span>}</button>
           ))}
         </nav>
-        <div className="side-art" aria-hidden="true"><div className="pagoda"><Icon name="landmark" size={34} /></div><p>“In every story, she found a little piece of herself.”</p></div>
+        <div className="side-art" aria-hidden="true"><p>“In every story, she found a little piece of herself.”</p></div>
         <div className="privacy-note">Your file stays on this device. Sentences you listen to are sent to Sarvam to create audio. Scanned pages you open are sent to Sarvam to read the text.</div>
       </aside>
 
-      <main>
+      <main id="main" tabIndex={-1}>
         <header className="topbar">
           <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
           <div className="brand mobile-brand"><span aria-hidden="true"><Icon name="book" size={20} /></span> {APP_NAME}</div>
           <div className="top-actions">
-            <span className="xp" title="Experience points"><Icon name="sparkle" size={12} /> {stats.xp} XP</span>
+            <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
+            <span className="xp" title="Experience points">{stats.xp} XP</span>
             {supabaseConfigured() && !userEmail
               ? <button className="btn secondary small" onClick={googleSignIn}>Continue with Google</button>
               : <span className="muted">{userEmail || 'Guest'}</span>}
@@ -364,13 +536,38 @@ export default function Page() {
         </header>
         <input ref={fileRef} type="file" accept=".txt,.pdf,.epub,.docx,.jpg,.jpeg,.png" hidden onChange={e => { void handleFile(e.target.files?.[0]); e.target.value = ''; }} />
 
+        {view === 'landing' && (
+          <div className="landing">
+            <div className="brand"><span className="brand-mark" aria-hidden="true"><Icon name="book" size={22} /></span><span>{APP_NAME}</span></div>
+            <h1>Upload. Listen. Fall in love with books again.</h1>
+            <p>Upload a book, paper or report and have it read aloud while the text lights up — then check that you remember it.</p>
+            <div className="hero-cta">
+              <button className="btn primary" autoFocus onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try a sample chapter</button>
+              {supabaseConfigured()
+                ? <button className="btn secondary" onClick={googleSignIn}>Continue with Google</button>
+                : <button className="btn secondary" onClick={() => setView('home')}>Open the app</button>}
+            </div>
+            <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
+            <ul className="landing-points">
+              <li><span className="brand-mark" aria-hidden="true"><Icon name="book" size={18} /></span> Your file stays on this device</li>
+              <li><span className="brand-mark" aria-hidden="true"><Icon name="music" size={18} /></span> Character voices you unlock as you listen</li>
+              <li><span className="brand-mark" aria-hidden="true"><Icon name="check" size={18} /></span> Follow along as it reads, then recall what you heard</li>
+            </ul>
+            <div className="hero-art landing-art"><div className="hero-art-empty" role="img" aria-label="Character artwork coming soon"><span>Character artwork coming soon</span></div></div>
+          </div>
+        )}
+
         {view === 'home' && <>
-          <div className="hero">
+          {continueBook && <div className="continue-card">
+            <div><div className="eyebrow">Continue reading</div><strong>{continueBook.title}</strong><span>{continueBook.chapters[continueBook.pos?.chapter || 0]?.title}</span></div>
+            <button className="btn primary" onClick={() => { openBook(continueBook); setTimeout(() => void playFrom(continueBook, continueBook.pos?.chapter || 0, continueBook.pos?.sentence || 0), 120); }}><Icon name="play" size={15} /> Resume</button>
+          </div>}
+          <div className={`hero ${continueBook ? 'returning' : ''}`}>
             <div className="hero-copy">
-              <h1>Upload. Listen.<br />Fall in Love with <em>Books</em> Again.</h1>
-              <p><em>Turn your books into captivating audio experiences, with your favourite character voice!</em></p>
+              <h1>Upload. Listen.<br />Fall in love with <em>books</em> again.</h1>
+              <p>Upload a book, paper or report and have it read aloud while the text lights up.</p>
               <div className="hero-cta">
-                <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" size={18} /> Upload a Book <span aria-hidden="true">→</span></button>
+                <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" size={18} /> Upload a book</button>
                 <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try a sample chapter</button>
               </div>
               <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
@@ -379,38 +576,33 @@ export default function Page() {
                 <picture> art (desktop + mobile sources) when ready. */}
             <div className="hero-art">
               <div className="hero-art-empty" role="img" aria-label="Character artwork coming soon">
-                <Icon name="flower" size={34} />
-                <span>Hero artwork coming soon</span>
+                <span>Character artwork coming soon</span>
               </div>
             </div>
           </div>
 
-          {continueBook && <div className="continue-card">
-            <div><div className="eyebrow">Continue reading</div><strong>{continueBook.title}</strong><span>{continueBook.chapters[continueBook.pos?.chapter || 0]?.title}</span></div>
-            <button className="btn primary" onClick={() => openBook(continueBook)}><Icon name="play" size={15} /> Resume</button>
-          </div>}
-
           <div className="grid-2">
             <div className="card">
-              <h2><span className="spark"><Icon name="sparkle" size={18} /></span> Start Reading</h2>
+              <h2>Start reading</h2>
               <div className="dropzone" tabIndex={0} aria-label="Upload a book file" onKeyDown={goPage}
                 onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add('drag'); }}
                 onDragLeave={e => e.currentTarget.classList.remove('drag')}
                 onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('drag'); void handleFile(e.dataTransfer.files?.[0]); }}>
                 <div className="dz-icon" aria-hidden="true"><Icon name="upload" size={36} /></div>
                 <p>Drag &amp; drop your book here<br />or <span className="link" role="button" tabIndex={0} onClick={() => fileRef.current?.click()} onKeyDown={e => { if (e.key === 'Enter') fileRef.current?.click(); }}>choose a file</span></p>
-                <p className="muted">Supported formats: PDF, EPUB, TXT, DOCX and JPG</p>
+                <p className="muted">Supported formats: PDF, EPUB, TXT, DOCX, JPG and PNG</p>
               </div>
               {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span></div>}
               <p className="fine">Only upload material you have the right to use. Max 25 MB (images 10 MB). Legacy .doc is not supported.</p>
               {uploadError && <div className="error" role="alert">{uploadError}</div>}
-              <h3 className="subhead"><Icon name="music" size={16} /> Choose Your Voice</h3>
+              {previewJsx}
+              <h3 className="subhead"><Icon name="music" size={16} /> Choose your voice</h3>
               <div className="voice-cards">
                 {VOICES.slice(0, 4).map(v => (
-                  <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'}`} onClick={() => previewVoice(v.id)}>
-                    <span className={`voice-face ${v.cls}`} aria-hidden="true">{unlocked(v.id) ? <Icon name={v.face as 'flower'} size={24} /> : <Icon name="lock" size={20} />}</span>
+                  <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'} ${previewingId === v.id ? 'previewing' : ''}`} aria-pressed={prefs.voice === v.id} onClick={() => previewVoice(v.id)}>
+                    <span className={`voice-face ${v.cls}`} aria-hidden="true">{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
                     <span><strong>{v.name}</strong><small>{v.desc}{unlocked(v.id) ? '' : ` · ${unlockLabel(v.id)}`}</small></span>
-                    {prefs.voice === v.id && <span className="vcheck">✓</span>}
+                    {prefs.voice === v.id && <span className="vcheck"><Icon name="check" size={16} /></span>}
                   </button>
                 ))}
               </div>
@@ -418,76 +610,89 @@ export default function Page() {
 
             <div className="card reader-preview">
               <div className="rp-head"><strong className="crimson"><Icon name="book" size={16} /> Reading…</strong><span>Sample · Chapter 1</span></div>
-              <div className="sample-text">
+              <div className={`sample-text hl-${prefs.highlight}`}>
                 {sample.chapters[0].sentences.map((s, i) => (
-                  <span key={s.id} className={`sent ${current?.id === 'sample' && chapterIdx === 0 && sentIdx === i ? 'current' : ''}`}
-                    onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, i), 120); }}>{s.text} </span>
+                  <span key={s.id} tabIndex={i === 0 ? 0 : -1} aria-current={isSampleCurrent && chapterIdx === 0 && sentIdx === i ? 'true' : undefined} className={`sent ${isSampleCurrent && chapterIdx === 0 && sentIdx === i && hasStarted ? 'current' : ''} ${preparing && isSampleCurrent && sentIdx === i ? 'loading' : ''}`}
+                    onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, i), 120); }}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openBook(sample); setTimeout(() => void playFrom(sample, 0, i), 120); } }}>{s.text} </span>
                 ))}
               </div>
               <div className="mini-player">
-                <button className="round" aria-label="Previous sentence" onClick={() => current && void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1))}><Icon name="rotateBack" size={18} /></button>
-                <button className="round play" aria-label={playing ? 'Pause' : 'Play sample'} onClick={togglePlay}>{playing ? <Icon name="pause" size={18} /> : <Icon name="play" size={18} />}</button>
-                <button className="round" aria-label="Next sentence" onClick={() => current && void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1))}><Icon name="rotateFwd" size={18} /></button>
-                <div className="track"><span style={{ width: `${sentences.length ? (sentIdx + 1) / sentences.length * 100 : 0}%` }} /></div>
-                <span className="time">{sentences.length ? `${sentIdx + 1} / ${sentences.length}` : '0:00 / 0:00'}</span>
-                <button className="btn small secondary" onClick={() => openBook(sample)}>Open reader →</button>
+                <button className="round" aria-label="Previous sentence" onClick={() => void playFrom(sample, 0, Math.max(0, (isSampleCurrent ? sentIdx : 0) - 1))}><Icon name="rotateBack" size={18} /></button>
+                <button className="round play" aria-label={playing && isSampleCurrent ? 'Pause' : 'Play sample'} onClick={() => { if (isSampleCurrent) togglePlay(); else void playFrom(sample, 0, 0); }}>{playing && isSampleCurrent ? <Icon name="pause" size={18} /> : <Icon name="play" size={18} />}</button>
+                <button className="round" aria-label="Next sentence" onClick={() => void playFrom(sample, 0, Math.min((isSampleCurrent ? sentIdx : 0) + 1, sampleSentLen - 1))}><Icon name="rotateFwd" size={18} /></button>
+                <div className="track"><span style={{ width: `${isSampleCurrent ? sentIdx / sampleSentLen * 100 : 0}%` }} /></div>
+                <span className="time">{isSampleCurrent ? `${sentIdx + 1} / ${sampleSentLen}` : `~${fmtTime(sampleChars / DUR_HINT * 60)}`}</span>
+                <button className="btn small secondary" onClick={() => openBook(sample)}>Open reader</button>
               </div>
-              <div className="cat" aria-hidden="true">— on a stack of books</div>
             </div>
           </div>
 
           <div className="grid-4">
             <div className="card stat">
-              <h3><Icon name="flame" size={18} /> Reading Streak</h3>
-              <div className="stat-big"><span>{streak} {streak === 1 ? 'Day' : 'Days'}</span>
+              <h3><Icon name="flame" size={18} /> Reading streak</h3>
+              <div className="stat-big"><span>{streak} {streak === 1 ? 'day' : 'days'}</span>
                 <span className="bars" aria-hidden="true">{[...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const m = stats.days[fmtDate(d)] || 0; const mx = Math.max(5, ...Object.values(stats.days)); return <i key={i} className={i === 6 ? 'today' : ''} style={{ height: `${Math.max(6, m / mx * 44)}px` }} />; })}</span></div>
               <p className="muted">{streak ? 'Keep going!' : 'Listen for 5 minutes to start a streak.'}</p>
               <p className="muted">Today: {Math.floor(stats.days[today()] || 0)} of {prefs.dailyGoalMin} min goal · {Math.floor(stats.totalMinutes)} total minutes</p>
             </div>
             <div className="card stat">
-              <h3><Icon name="trophy" size={18} /> Your Achievements <button className="linklike" onClick={() => show('achievements')}>View All →</button></h3>
+              <h3><Icon name="trophy" size={18} /> Your achievements <button className="linklike" onClick={() => show('achievements')}>View all</button></h3>
               <div className="badges">{ACH.map(a => <div key={a.id} className={`hex ${a.prog(stats) >= a.max ? '' : 'locked'}`} title={`${a.name} — ${a.rule}`}><Icon name={a.icon} size={22} /></div>)}</div>
             </div>
             <div className="card stat">
-              <h3><Icon name="sparkle" size={18} /> Unlock More Characters</h3>
-              <p className="muted">Read more to unlock new voices!</p>
-              <div className="unlock-row">{VOICES.map(v => <span key={v.id} className={`unlock-face ${unlocked(v.id) ? 'open' : 'locked'} ${v.cls}`} title={`${v.short} — ${unlocked(v.id) ? 'unlocked' : unlockLabel(v.id)}`}>{unlocked(v.id) ? <Icon name={v.face as 'flower'} size={24} /> : <Icon name="lock" size={20} />}</span>)}</div>
+              <h3>Next unlock</h3>
+              <div className="unlock-row">{VOICES.map(v => <span key={v.id} className={`unlock-face ${unlocked(v.id) ? 'open' : 'locked'} ${v.cls}`} title={`${v.short} — ${unlocked(v.id) ? 'unlocked' : unlockLabel(v.id)}`}>{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={18} />}</span>)}</div>
               <p className="muted">{nextVoice ? `Next: ${nextVoice.short} — ${unlockLabel(nextVoice.id)}` : 'All characters unlocked. Nice work!'}</p>
-            </div>
-            <div className="card rewards-card">
-              <h3>Collect Rewards</h3>
-              <p className="muted">Earn points, unlock rewards and more!</p>
-              <div className="gift" aria-hidden="true"><Icon name="gift" size={44} /></div>
-              <button className="btn primary small" onClick={() => show('rewards')}>View Rewards →</button>
+              <p className="muted">{stats.xp} XP · {Math.floor(stats.totalMinutes)} minutes listened</p>
+              <button className="btn primary small" onClick={() => show('rewards')}>View rewards</button>
             </div>
           </div>
         </>}
 
         {view === 'library' && <>
-          <h1 className="page-title">My Library</h1>
+          <h1 className="page-title">My library</h1>
           <p className="muted">Books stay on this device. Clearing browser data removes them; books do not sync between devices.</p>
           <div className="lib-tools">
             <label>Sort <select value={sort} onChange={e => setSort(e.target.value as 'recent' | 'title')}><option value="recent">Recent</option><option value="title">Title</option></select></label>
-            <button className="btn secondary small" onClick={() => fileRef.current?.click()}>＋ Add a book</button>
+            <button className="btn secondary small" onClick={() => fileRef.current?.click()}><Icon name="plus" size={15} /> Add a book</button>
           </div>
           {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span></div>}
           {uploadError && <div className="error" role="alert">{uploadError}</div>}
+          {previewJsx}
           {books.length === 0
-            ? <div className="empty"><p>No books yet. Add one, or try the sample.</p><button className="btn primary" onClick={() => fileRef.current?.click()}>Upload a Book</button></div>
-            : <div className="library-grid">{sortedBooks.map((b, i) => {
+            ? <div className="empty"><p>No books yet. Add one, or try the sample.</p><div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}><button className="btn primary" onClick={() => fileRef.current?.click()}>Upload a book</button><button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try the sample</button></div></div>
+            : <div className="library-grid">{sortedBooks.map(b => {
               const total = b.chapters.reduce((a, c) => a + c.sentences.length, 0);
               const done = b.chapters.slice(0, b.pos?.chapter || 0).reduce((a, c) => a + c.sentences.length, 0) + (b.pos?.sentence || 0);
               const pct = total ? Math.round(done / total * 100) : 0;
-              const colors = ['#AE1F36', '#403A66', '#861529', '#6B4E71', '#2F5233', '#8A5A2B'];
+              const palette = ['#AE1F36', '#403A66', '#861529', '#21181B'];
+              const cover = palette[Math.abs([...b.id].reduce((a, ch) => a + ch.charCodeAt(0), 0)) % palette.length];
               return <div key={b.id} className="book-card">
-                <div className="book-cover" style={{ background: colors[i % colors.length] }}>{b.title}</div>
-                <div className="book-body"><strong>{b.title}</strong><br /><span className="muted">{b.format.toUpperCase()} · {pct}% read · {b.lastOpened ? new Date(b.lastOpened).toLocaleDateString() : ''}</span>
-                  <div className="prog"><span style={{ width: `${pct}%` }} /></div>
-                  <div className="actions">
-                    <button className="btn primary small" onClick={() => openBook(b)}><Icon name="play" size={13} /> Open</button>
-                    <button className="btn secondary small" onClick={async () => { const t = prompt('New title', b.title); if (t) { b.title = t; await db.books.put(b); setBooks([...books]); } }}>Rename</button>
-                    <button className="btn danger-ghost small" onClick={async () => { if (confirm('Delete this book from this device?')) { await db.books.delete(b.id); setBooks(books.filter(x => x.id !== b.id)); } }}>Delete</button>
-                  </div></div>
+                <div className="book-cover" style={{ background: cover }}>{renamingId === b.id ? b.title : b.title}</div>
+                <div className="book-body">
+                  {renamingId === b.id ? (
+                    <div className="actions">
+                      <input type="text" value={renameValue} onChange={e => setRenameValue(e.target.value)} aria-label="New title" autoFocus onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLElement)?.click(); }} />
+                      <button className="btn primary small" onClick={async () => { const t = renameValue.trim(); if (t) { const nb = { ...b, title: t }; await db.books.put(nb); setBooks(books.map(x => x.id === b.id ? nb : x)); } setRenamingId(null); }}>Save</button>
+                      <button className="btn secondary small" onClick={() => setRenamingId(null)}>Cancel</button>
+                    </div>
+                  ) : deletingId === b.id ? (
+                    <div className="actions">
+                      <span>Delete this book from this device?</span>
+                      <button className="btn danger-ghost small" autoFocus onClick={async () => { await db.books.delete(b.id); setBooks(books.filter(x => x.id !== b.id)); if (current?.id === b.id) setCurrent(null); setDeletingId(null); }}>Delete</button>
+                      <button className="btn secondary small" onClick={() => setDeletingId(null)}>Cancel</button>
+                    </div>
+                  ) : <>
+                    <strong>{b.title}</strong><br /><span className="muted">{b.format.toUpperCase()} · {pct}% read · {b.lastOpened ? new Date(b.lastOpened).toLocaleDateString() : ''}</span>
+                    <div className="prog"><span style={{ width: `${pct}%` }} /></div>
+                    <div className="actions">
+                      <button className="btn primary small" onClick={() => openBook(b)}><Icon name="play" size={13} /> Open</button>
+                      <button className="btn secondary small" onClick={() => { setRenamingId(b.id); setRenameValue(b.title); }}>Rename</button>
+                      <button className="btn danger-ghost small" onClick={() => setDeletingId(b.id)}>Delete</button>
+                    </div>
+                  </>}
+                </div>
               </div>;
             })}</div>}
         </>}
@@ -496,53 +701,79 @@ export default function Page() {
           <h1 className="page-title">Achievements</h1>
           <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats) >= a.max; return (
             <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
-            <p className="muted">{got ? 'Earned ✓' : `${a.prog(stats)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats) / a.max * 100}%` }} /></div></div>); })}
+            <p className="muted">{got ? 'Earned' : `${a.prog(stats)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats) / a.max * 100}%` }} /></div></div>); })}
           </div>
         </>}
 
         {view === 'rewards' && <>
           <h1 className="page-title">Rewards</h1>
+          <div className="rewards-tabs" role="tablist" aria-label="Rewards and achievements">
+            <button role="tab" aria-selected={rewardsTab === 'rewards'} className={rewardsTab === 'rewards' ? 'active' : ''} onClick={() => setRewardsTab('rewards')}>Rewards</button>
+            <button role="tab" aria-selected={rewardsTab === 'achievements'} className={rewardsTab === 'achievements' ? 'active' : ''} onClick={() => setRewardsTab('achievements')}>Achievements</button>
+          </div>
+          {rewardsTab === 'achievements' ? (
+            <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats) >= a.max; return (
+              <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
+              <p className="muted">{got ? 'Earned' : `${a.prog(stats)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats) / a.max * 100}%` }} /></div></div>); })}
+            </div>
+          ) : (
           <div className="card">
             <p><strong>{stats.xp} XP</strong> · {Math.floor(stats.totalMinutes)} minutes listened · {stats.recallCorrect} recall answers correct</p>
             {VOICES.map(v => <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--rule)' }}>
-              <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? <Icon name={v.face as 'flower'} size={24} /> : <Icon name="lock" size={20} />}</span>
+              <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
               <span><strong>{v.name}</strong><br /><small className="muted">{unlocked(v.id) ? 'Unlocked' : `Locked — ${unlockLabel(v.id)}`}</small></span>
-              {unlocked(v.id) && <button className="btn secondary small" style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}><Icon name="play" size={13} /> Preview</button>}
+              {unlocked(v.id) && <button className={`btn secondary small ${previewingId === v.id ? 'previewing' : ''}`} style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}><Icon name="play" size={13} /> {previewingId === v.id ? 'Playing preview' : 'Preview'}</button>}
             </div>)}
           </div>
+          )}
         </>}
 
         {view === 'settings' && <>
           <h1 className="page-title">Settings</h1>
-          <form className="card form" onSubmit={async e => {
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget);
-            const np: Prefs = { ...prefs, name: String(fd.get('name') || 'Reader'), dailyGoalMin: Number(fd.get('goal')), speed: Number(fd.get('speed')), textScale: Number(fd.get('textSize')), recallOn: !!fd.get('recall'), demo: !!fd.get('demo'), onboardingDone: true };
-            persistPrefs(np);
-            await api('/api/me', { method: 'PATCH', body: JSON.stringify({ language: np.language, voice_id: np.voice, speed: np.speed, daily_goal_min: np.dailyGoalMin, recall_on: np.recallOn }) }).catch(() => {});
-            showToast('Settings saved.');
-          }}>
-            <label>Display name <input name="name" type="text" defaultValue={prefs.name} /></label>
-            <label>Daily goal <select name="goal" defaultValue={String(prefs.dailyGoalMin)}><option>5</option><option>10</option><option>20</option><option>30</option></select> minutes</label>
-            <label>Speed <select name="speed" defaultValue={String(prefs.speed)}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
-            <label>Text size <select name="textSize" defaultValue={String(prefs.textScale)}><option value="1">Standard</option><option value="1.15">Large</option><option value="1.35">Extra large</option></select></label>
-            <label className="check"><input type="checkbox" name="recall" defaultChecked={prefs.recallOn} /> Recall check after a session</label>
-            <label className="check"><input type="checkbox" name="demo" defaultChecked={prefs.demo} /> Preview all voices (demo switch for judges)</label>
-            <button className="btn primary" type="submit">Save settings</button>
-            <p className="fine">Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
+          <form className="card form form-wide" onSubmit={e => e.preventDefault()}>
+            <div className="form-grid">
+              <label>Display name <input name="name" type="text" defaultValue={prefs.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== prefs.name) applyPrefs({ name: v }); }} /></label>
+              <label>What you read <select value={prefs.readKind} onChange={e => applyPrefs({ readKind: e.target.value })}><option value="fiction">Fiction</option><option value="non-fiction">Non-fiction</option><option value="textbooks">Textbooks</option><option value="research">Research papers</option><option value="reports">Reports</option></select></label>
+              <label>Preferred reading language <select value={prefs.language} onChange={e => applyPrefs({ language: e.target.value as Prefs['language'] })}><option value="en-IN">English</option><option value="hi-IN">Hindi</option></select></label>
+              <label>Daily goal minutes <select value={String(prefs.dailyGoalMin)} onChange={e => applyPrefs({ dailyGoalMin: Number(e.target.value) })}><option>5</option><option>10</option><option>20</option><option>30</option></select></label>
+              <label>Speed <select value={String(prefs.speed)} onChange={e => applyPrefs({ speed: Number(e.target.value) })}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
+              <label>Text size <select value={String(prefs.textScale)} onChange={e => applyPrefs({ textScale: Number(e.target.value) })}><option value="1">Standard</option><option value="1.15">Large</option><option value="1.35">Extra large</option></select></label>
+              <label>Reading font <select value={prefs.readingFont} onChange={e => applyPrefs({ readingFont: e.target.value as Prefs['readingFont'] })}><option value="serif">Serif</option><option value="sans">Sans (Atkinson Hyperlegible)</option></select></label>
+              <label>Highlight style <select value={prefs.highlight} onChange={e => applyPrefs({ highlight: e.target.value as Prefs['highlight'] })}><option value="both">Blush and underline</option><option value="blush">Blush only</option><option value="underline">Underline only</option></select></label>
+              <label>Theme <select value={prefs.theme} onChange={e => applyPrefs({ theme: e.target.value as Prefs['theme'] })}><option value="light">Light</option><option value="dark">Dark (night reading)</option><option value="system">Match device</option></select></label>
+              <label>Volume <input type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label="Volume" onChange={e => applyPrefs({ volume: Number(e.target.value) })} /></label>
+            </div>
+            <label className="check"><input type="checkbox" checked={prefs.reduceMotion} onChange={e => applyPrefs({ reduceMotion: e.target.checked })} /> Reduce motion</label>
+            <label className="check"><input type="checkbox" checked={prefs.recallOn} onChange={e => applyPrefs({ recallOn: e.target.checked })} /> Recall check after a session</label>
+            <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
+            <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
             {supabaseConfigured()
-              ? <button className="btn secondary" type="button" onClick={async () => { await browserSupabase()?.auth.signOut(); setUserId('guest'); setUserEmail(''); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
+              ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); setUserId('guest'); setUserEmail(''); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
               : <button className="btn secondary" type="button" onClick={googleSignIn}>Continue with Google</button>}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
+            {!showDelete
+              ? <button className="btn danger-ghost" type="button" onClick={() => setShowDelete(true)}>Delete my account</button>
+              : <div className="delete-box">
+                  <strong>Delete my account?</strong>
+                  <p className="muted">This removes your cloud data and the books on this device. Type <strong>delete</strong> to confirm. This cannot be undone.</p>
+                  <label>Type delete to confirm <input type="text" value={delText} onChange={e => setDelText(e.target.value)} autoFocus /></label>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button className="btn danger-ghost" type="button" disabled={delText.trim().toLowerCase() !== 'delete'} onClick={async () => { await api('/api/me', { method: 'DELETE' }).catch(() => {}); setShowDelete(false); setDelText(''); await clearLocalData(); showToast('Account deleted. Local books removed from this device.'); }}>Delete my account</button>
+                    <button className="btn secondary" type="button" onClick={() => { setShowDelete(false); setDelText(''); }}>Cancel</button>
+                  </div>
+                </div>}
           </form>
         </>}
 
         {view === 'reader' && current && <>
           <div className="reader-top">
-            <button className="btn secondary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); show('library' as View); }}>← Library</button>
+            <button className="btn secondary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); show('library' as View); }}><Icon name="book" size={14} /> Library</button>
             <div className="reader-title"><strong>{current.title}</strong><span className="muted">{current.format.toUpperCase()} · {current.chapters.length} chapter(s) · ~{Math.max(1, Math.round(current.chapters.flatMap(c => c.sentences).reduce((a, s) => a + s.text.length, 0) / DUR_HINT))} min listening</span></div>
-            <select aria-label="Chapter" value={chapterIdx} onChange={e => { stop(); setChapterIdx(+e.target.value); setSentIdx(0); }}>
+            <select aria-label="Chapter" value={chapterIdx} onChange={e => { const ci = +e.target.value; stop(); setHasStarted(false); userScrolledRef.current = false; setUserScrolled(false); setChapterIdx(ci); setSentIdx(0); void savePos(current, ci, 0); }}>
               {current.chapters.map((c, i) => <option key={c.id} value={i}>{c.title}</option>)}
+            </select>
+            <select aria-label="Text size" value={String(prefs.textScale)} onChange={e => persistPrefs({ ...prefs, textScale: Number(e.target.value) })}>
+              <option value="1">Standard text</option><option value="1.15">Large text</option><option value="1.35">Extra large text</option>
             </select>
           </div>
           {!!(current.pendingPages?.length) && <div className="card">
@@ -554,33 +785,38 @@ export default function Page() {
           </div>}
           <div className="reader-layout">
             <article className="reader-body card">
-              <div className="reader-text">
+              <div className={`reader-text hl-${prefs.highlight}`}>
                 {sentences.map((s, i) => (
-                  <span key={s.id} tabIndex={0} className={`sent ${playing && sentIdx === i ? 'current' : ''}`}
-                    ref={el => { if (playing && sentIdx === i && el) el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}
-                    onClick={() => void playFrom(current, chapterIdx, i)}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void playFrom(current, chapterIdx, i); } }}>{s.text} </span>
+                  <span key={s.id} tabIndex={i === sentIdx ? 0 : -1} aria-current={hasStarted && sentIdx === i ? 'true' : undefined} className={`sent ${hasStarted && sentIdx === i ? 'current' : ''} ${failedSent === i ? 'failed' : ''} ${preparing && playing && sentIdx === i ? 'loading' : ''}`}
+                    ref={el => { if (playing && !userScrolledRef.current && sentIdx === i && el) el.scrollIntoView({ block: 'center', behavior: prefs.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}
+                    onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); }}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); } }}>{s.text} </span>
                 ))}
                 {!sentences.length && <p className="muted">No text yet — if this is a scan, use “Read scanned page” above.</p>}
               </div>
             </article>
-            <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><Icon name="flower" size={44} /></div><p>{voiceById(prefs.voice).short} is listening with you.</p></aside>
+            <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><span className={`voice-face ${voiceById(prefs.voice).cls} side-face`}>{voiceById(prefs.voice).short.charAt(0)}</span></div><p>{voiceById(prefs.voice).short} · {voiceById(prefs.voice).desc}</p></aside>
           </div>
+          {userScrolled && playing && <button className="btn secondary small back-to-reading" onClick={scrollBackToSentence}>Back to reading position</button>}
           <div className="player card">
-            <button className="round" aria-label="Previous sentence" onClick={() => void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1))}><Icon name="skipBack" size={19} /></button>
-            <button className="round play big" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
-            <button className="round" aria-label="Next sentence" onClick={() => void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1))}><Icon name="skipFwd" size={19} /></button>
-            <div className="track grow"><span style={{ width: `${sentences.length ? (sentIdx + 1) / sentences.length * 100 : 0}%` }} /></div>
+            <button className="round" aria-label="Previous sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1)); }}><Icon name="skipBack" size={19} /></button>
+            <button className={`round play big ${preparing ? 'preparing' : ''}`} aria-busy={preparing || undefined} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
+            <button className="round" aria-label="Next sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1)); }}><Icon name="skipFwd" size={19} /></button>
+            <div className="track grow"><span style={{ width: `${sentences.length ? sentIdx / sentences.length * 100 : 0}%` }} /></div>
             <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} min left</span>
+            {voiceMode === 'basic' && <span className="basic-chip" title="Browser voice — free and unlimited">Basic voice</span>}
             <label>Speed <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
             <select aria-label="Voice" value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
-              {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ' 🔒'}</option>)}
+              {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ' (locked)'}</option>)}
             </select>
-            <button className="btn secondary small" onClick={() => void openRecall()}><Icon name="sparkle" size={14} /> Recall check</button>
+            <label>Volume <input className="vol" type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label="Volume" onChange={e => { const v = Number(e.target.value); persistPrefs({ ...prefs, volume: v }); setPlayerVolume(v); }} /></label>
+            <button className="round" aria-label="Toggle full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void document.documentElement.requestFullscreen?.().catch(() => {}); }}><Icon name="expand" size={18} /></button>
+            <button className="btn secondary small" onClick={() => void openRecall()}><Icon name="book" size={14} /> Recall check</button>
             <button className="btn primary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>Done for today</button>
           </div>
-          <p className="fine">Basic voice (browser) is free and unlimited. When SARVAM_API_KEY is set on the server, playback uses Sarvam Bulbul per-sentence — pay only for what is heard, replays are cached free. Keys: Space play/pause, ←/→ sentence.</p>
+          <p className="fine">Basic voice (browser) is free and unlimited and is labelled as such above. When SARVAM_API_KEY is set on the server, playback uses Sarvam Bulbul per-sentence — pay only for what is heard, replays are cached free. Keys: Space play/pause, ←/→ sentence, F full screen.</p>
         </>}
+        {view !== 'home' && view !== 'library' && view !== 'landing' && previewJsx}
       </main>
 
       {navOpen && <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
@@ -591,27 +827,31 @@ export default function Page() {
         ))}
       </nav>
 
-      {showOnboarding && <div className="modal" role="dialog" aria-modal="true" aria-labelledby="obTitle">
+      {showOnboarding && <div className="modal" role="dialog" aria-modal="true" aria-labelledby="obTitle" onKeyDown={modalKey(() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); })}>
         <div className="modal-card">
           <h2 id="obTitle">Welcome to {APP_NAME}</h2>
-          <p className="muted">Three quick choices — all skippable, all editable in Settings.</p>
-          <form onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget); persistPrefs({ ...prefs, name: String(fd.get('name') || prefs.name), voice: String(fd.get('voice')), dailyGoalMin: Number(fd.get('goal')), onboardingDone: true }); setShowOnboarding(false); showToast('You’re all set. Try the sample chapter!'); }}>
-            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>What should we call you? <input name="name" type="text" defaultValue={prefs.name} /></label>
+          <p className="muted">Three quick choices on one screen — skippable, and editable in Settings.</p>
+          <form onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget); persistPrefs({ ...prefs, name: obName.trim() || String(fd.get('name') || prefs.name), voice: obVoice, dailyGoalMin: Number(fd.get('goal') || prefs.dailyGoalMin), onboardingDone: true }); setShowOnboarding(false); showToast('You’re all set. Try the sample chapter!'); }}>
+            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>What should we call you? <input name="name" type="text" value={obName || prefs.name} onChange={e => setObName(e.target.value)} autoFocus /></label>
             <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>Who should read to you?
-              <select name="voice" defaultValue={prefs.voice}>{VOICES.slice(0, 2).map(v => <option key={v.id} value={v.id}>{v.name} — {v.desc}</option>)}</select></label>
-            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>How much do you want to read each day?
-              <select name="goal" defaultValue={String(prefs.dailyGoalMin)}><option>5</option><option>10</option><option>20</option><option>30</option></select> minutes</label>
+              <select aria-label="Voice" value={obVoice} onChange={e => setObVoice(e.target.value)}>{VOICES.slice(0, 2).map(v => <option key={v.id} value={v.id}>{v.name} — {v.desc}</option>)}</select></label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+              <button type="button" className="btn secondary small" onClick={() => previewVoice(obVoice, false)}><Icon name="play" size={14} /> {previewingId === obVoice ? 'Playing preview…' : 'Preview voice'}</button>
+              <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontWeight: 600 }}>Read each day
+                <select name="goal" defaultValue={String(prefs.dailyGoalMin)}><option>5</option><option>10</option><option>20</option><option>30</option></select> min</label>
+            </div>
             <div className="modal-actions" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button type="button" className="btn secondary" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); }}>Skip</button>
-              <button className="btn primary" type="submit">Start reading</button>
+              <button type="submit" className="btn primary">Start reading</button>
             </div>
           </form>
-          <button className="btn secondary small" onClick={googleSignIn} style={{ marginTop: 8 }}>Continue with Google</button>
+          <button className="btn secondary small" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }} style={{ marginTop: 8 }}><Icon name="play" size={14} /> Try the sample chapter instead</button>
+          <button className="btn secondary small" onClick={googleSignIn} style={{ marginTop: 8, marginLeft: 8 }}>Continue with Google</button>
           <p className="fine">Your books stay on this device. We only send the sentences you listen to, so they can be voiced.</p>
         </div>
       </div>}
 
-      {recallQs && <div className="modal" role="dialog" aria-modal="true">
+      {recallQs && <div className="modal" role="dialog" aria-modal="true" aria-label="Recall check" onKeyDown={modalKey(() => setRecallQs(null))}>
         <div className="modal-card">
           <h2>Remember this?</h2>
           <p className="muted">Three quick questions from what you just heard. Wrong answers are never punished.</p>
@@ -626,11 +866,18 @@ export default function Page() {
           </> : <>
             <p><strong>{recallScore} of {recallQs.length} correct.</strong> Hearing that part again is free (cached).</p>
           </>}
-          <div className="modal-actions"><button className="btn secondary" onClick={() => setRecallQs(null)}>Close</button></div>
+          <div className="modal-actions"><button className="btn secondary" autoFocus onClick={() => setRecallQs(null)}>Close</button></div>
         </div>
       </div>}
 
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {unlockToast && !playing && (
+        <button className="unlock-toast" onClick={() => { const id = unlockToast; setUnlockToast(null); setPetals([0, 1, 2, 3, 4, 5, 6, 7]); setTimeout(() => setPetals([]), 900); previewVoice(id); }}>
+          {petals.map(i => <span key={i} className="petal-bit" style={{ marginLeft: `${(i - 3.5) * 18}px`, animationDelay: `${i * 40}ms` }} aria-hidden="true" />)}
+          {voiceById(unlockToast).name} unlocked — tap to preview
+        </button>
+      )}
+
+      {toast && <div className="toast" role={toastKind === 'error' ? 'alert' : 'status'}>{toast}{toastKind === 'error' && <button className="toast-x" aria-label="Dismiss" onClick={() => setToast('')}>×</button>}</div>}
     </div>
   );
 }

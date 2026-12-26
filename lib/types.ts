@@ -22,8 +22,11 @@ export interface VoicePreset {
 export interface Prefs {
   name: string; readKind: string; language: 'en-IN' | 'hi-IN'; voice: string;
   speed: number; dailyGoalMin: number; recallOn: boolean; textScale: number; demo: boolean; onboardingDone: boolean;
+  theme: 'system' | 'light' | 'dark'; volume: number; reduceMotion: boolean;
+  readingFont: 'serif' | 'sans'; highlight: 'blush' | 'underline' | 'both';
 }
 export const DEFAULT_PREFS: Prefs = {
   name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'hana',
   speed: 1, dailyGoalMin: 5, recallOn: true, textScale: 1, demo: false, onboardingDone: false,
+  theme: 'light', volume: 1, reduceMotion: false, readingFont: 'serif', highlight: 'both',
 };

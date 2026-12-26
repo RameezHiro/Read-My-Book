@@ -12,17 +12,35 @@ const b64ToBlob = (b64: string) => {
 export type SpeakResult = 'ended' | 'stopped' | 'error';
 export interface SpeakHandle { stop: () => void; }
 
-/** Fetch (or reuse cached) Sarvam audio for one sentence. Replays are free (plan.md 10.1.6). */
-export async function fetchTtsBlob(userId: string, text: string, voice: VoicePreset, lang: string): Promise<Blob | null> {
+export interface TtsResult { blob: Blob | null; status: number; message?: string; }
+
+/** Fetch (or reuse cached) Sarvam audio for one sentence. Replays are free (plan.md 10.1.6).
+ *  Returns the HTTP status so the UI can explain caps/session expiry instead of failing silently. */
+export async function fetchTts(userId: string, text: string, voice: VoicePreset, lang: string): Promise<TtsResult> {
   const key = cacheKey(text, voice.id, lang);
   const cached = await getAudio(key);
-  if (cached) return cached;
-  const r = await api('/api/tts', { method: 'POST', body: JSON.stringify({ text, voicePreset: voice.id, lang }) });
-  if (!r.ok) return null; // 503 not configured / 429 cap → caller falls back to Basic voice
-  const d = await r.json();
-  const blob = b64ToBlob(d.audio);
-  await putAudio(key, userId, blob).catch(() => {});
-  return blob;
+  if (cached) return { blob: cached, status: 200 };
+  try {
+    const r = await api('/api/tts', { method: 'POST', body: JSON.stringify({ text, voicePreset: voice.id, lang }) });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      return { blob: null, status: r.status, message: typeof d?.message === 'string' ? d.message : undefined };
+    }
+    const d = await r.json();
+    const blob = b64ToBlob(d.audio);
+    await putAudio(key, userId, blob).catch(() => {});
+    return { blob, status: 200 };
+  } catch { return { blob: null, status: 0 }; }
+}
+export async function fetchTtsBlob(userId: string, text: string, voice: VoicePreset, lang: string): Promise<Blob | null> {
+  return (await fetchTts(userId, text, voice, lang)).blob;
+}
+
+/** Player volume (0–1), applied live to Sarvam clips and Basic-voice utterances. */
+let playerVolume = 1;
+export function setPlayerVolume(v: number) {
+  playerVolume = Math.min(1, Math.max(0, v));
+  if (sharedAudio) sharedAudio.volume = playerVolume;
 }
 
 const sharedAudio = typeof window !== 'undefined' ? new Audio() : null;
@@ -62,7 +80,7 @@ export function speakSentence(opts: {
   const finish = () => { if (!stopped) { stopped = true; onEnd(); } };
   if (blob && sharedAudio) {
     const url = URL.createObjectURL(blob);
-    sharedAudio.src = url; sharedAudio.playbackRate = speed;
+    sharedAudio.src = url; sharedAudio.playbackRate = speed; sharedAudio.volume = playerVolume;
     sharedAudio.onended = () => { URL.revokeObjectURL(url); finish(); };
     sharedAudio.onerror = () => { URL.revokeObjectURL(url); fallback(); };
     sharedAudio.play().catch(() => fallback());
@@ -76,6 +94,7 @@ export function speakSentence(opts: {
     if (v) u.voice = v;
     u.lang = v?.lang || lang;
     u.pitch = browserPitch(voice);
+    u.volume = playerVolume;
     u.rate = voice.rate * speed;
     u.onend = finish;
     u.onerror = () => finish();

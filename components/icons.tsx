@@ -4,7 +4,7 @@ export type IconName =
   | 'home' | 'book' | 'trophy' | 'gift' | 'settings' | 'bell' | 'menu' | 'close'
   | 'upload' | 'play' | 'pause' | 'skipBack' | 'skipFwd' | 'rotateBack' | 'rotateFwd'
   | 'lock' | 'flame' | 'star' | 'sparkle' | 'flower' | 'sword' | 'sun' | 'cap'
-  | 'music' | 'check' | 'user' | 'landmark';
+  | 'music' | 'check' | 'user' | 'landmark' | 'plus' | 'expand';
 
 const PATHS: Record<Exclude<IconName, 'play' | 'pause'>, React.ReactNode> = {
   home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M9 22V12h6v10" /></>,
@@ -32,6 +32,8 @@ const PATHS: Record<Exclude<IconName, 'play' | 'pause'>, React.ReactNode> = {
   check: <path d="M20 6 9 17l-5-5" />,
   user: <><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></>,
   landmark: <><line x1="3" x2="21" y1="22" y2="22" /><line x1="6" x2="6" y1="18" y2="11" /><line x1="10" x2="10" y1="18" y2="11" /><line x1="14" x2="14" y1="18" y2="11" /><line x1="18" x2="18" y1="18" y2="11" /><polygon points="12 2 20 7 4 7" /></>,
+  plus: <><path d="M5 12h14" /><path d="M12 5v14" /></>,
+  expand: <><path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8" /><path d="M3 16.2V21m0 0h4.8M3 21l6-6" /><path d="M21 7.8V3m0 0h-4.8M21 3l-6 6" /><path d="M3 7.8V3m0 0h4.8M3 3l6 6" /></>,
 };
 
 export default function Icon({ name, size = 18, strokeWidth = 1.75 }: { name: IconName; size?: number; strokeWidth?: number }) {
