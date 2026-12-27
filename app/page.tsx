@@ -26,6 +26,21 @@ function GoogleSignInButton({ onClick, navbar = false, className = '', style }: 
     </button>
   );
 }
+// Hero character art (transparent PNGs in public/characters): the girl pairs
+// with every female voice, the boy with every male voice. Both images are
+// rendered and cross-faded so switching voices never shows a broken/blank slot.
+function HeroCharacterArt({ voiceId, className = '' }: { voiceId: string; className?: string }) {
+  const voice = voiceById(voiceId);
+  const female = voice.gender !== 'male';
+  return (
+    <div className={`hero-art hero-character ${female ? 'is-female' : 'is-male'}${className ? ` ${className}` : ''}`} role="img" aria-label={`${voice.name} character artwork`}>
+      <span className="hero-art-empty hero-art-fallback" aria-hidden="true" />
+      <img className="hero-character-img" src="/characters/girl.png" alt="" width="640" height="636" loading={female ? 'eager' : 'lazy'} decoding="async" fetchPriority={female ? 'high' : 'auto'} />
+      <img className="hero-character-img" src="/characters/boy.png" alt="" width="640" height="624" loading={female ? 'lazy' : 'eager'} decoding="async" fetchPriority={female ? 'auto' : 'high'} />
+    </div>
+  );
+}
+
 interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; nightDates?: Record<string, 1>; }
 const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {}, nightDates: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -771,7 +786,7 @@ export default function Page() {
               <li><span className="brand-mark" aria-hidden="true"><Icon name="music" size={18} /></span> Character voices you unlock as you listen</li>
               <li><span className="brand-mark" aria-hidden="true"><Icon name="check" size={18} /></span> Follow along as it reads, then recall what you heard</li>
             </ul>
-            <div className="hero-art landing-art"><div className="hero-art-empty" role="img" aria-label="Character artwork coming soon"><span>Character artwork coming soon</span></div></div>
+            <HeroCharacterArt voiceId={prefs.voice} className="landing-art" />
           </div>
         )}
 
@@ -790,13 +805,7 @@ export default function Page() {
               </div>
               <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
             </div>
-            {/* Hero artwork slot: replace this placeholder with responsive
-                <picture> art (desktop + mobile sources) when ready. */}
-            <div className="hero-art">
-              <div className="hero-art-empty" role="img" aria-label="Character artwork coming soon">
-                <span>Character artwork coming soon</span>
-              </div>
-            </div>
+            <HeroCharacterArt voiceId={prefs.voice} />
           </div>
 
           <div className="grid-2">
