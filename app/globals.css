@@ -84,7 +84,10 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 /* Google sign-in: official G + cream pill with 1px rule (design.md §4/§7). Responsive label: "Sign in" under 640px, full text from 640px. */
 .google-btn{gap:9px;white-space:nowrap;padding:0 15px;min-height:44px;font-size:.9rem}
 .google-btn .g-full{display:none}
-@media(min-width:640px){.google-btn{min-height:46px;padding:0 20px;font-size:.95rem}.google-nav .g-short{display:none}.google-nav .g-full{display:inline}}
+@media(min-width:640px){.google-btn{min-height:46px;padding:0 20px;font-size:.95rem}}
+/* Navbar sign-in stays compact at every width (mobile style): G + "Sign in". */
+.google-nav{min-height:44px;padding:0 15px;font-size:.9rem}
+.google-nav .g-short{display:inline}.google-nav .g-full{display:none!important}
 .linklike{background:none;border:0;color:var(--crimson);font-weight:700;float:right;min-height:44px;display:inline-flex;align-items:center;padding:4px 6px}
 .card{background:var(--surface);border:1px solid var(--rule);border-radius:var(--radius);padding:18px;margin-bottom:14px}
 .card h2,.card h3{font-family:"Cormorant Garamond",serif;margin:.1em 0 .6em}.card h2{font-size:1.5rem}.card h3{font-size:1.25rem}
