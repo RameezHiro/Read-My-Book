@@ -153,7 +153,20 @@ select,input[type=text]{padding:10px;border:1px solid var(--rule);border-radius:
 .account-email{min-width:0;overflow-wrap:anywhere;font-size:.95rem}
 .account-state{color:var(--crimson-deep);font-size:.78rem;font-weight:700;white-space:nowrap}
 .account-card-guest{grid-template-columns:1fr;gap:2px}.account-card-guest strong{font-size:.95rem}
-.account-avatar-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);padding:3px;display:grid;place-items:center;overflow:hidden;color:var(--crimson-deep);font-weight:700;flex:none}.account-avatar-btn img{width:36px;height:36px;border-radius:50%;object-fit:cover}.account-card-connected{grid-template-columns:56px minmax(0,1fr) auto}.account-avatar{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid var(--rule)}.account-avatar-fallback{display:grid;place-items:center;background:var(--blush);color:var(--crimson-deep);font-family:"Cormorant Garamond",Georgia,serif;font-size:1.6rem;font-weight:700}.account-details{display:grid;gap:2px;min-width:0}.account-name{font-size:1rem}.account-details .account-email{font-size:.85rem;color:var(--ink-soft)}
+.profile-wrap{position:relative;flex:none}
+.profile-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);padding:3px;display:grid;place-items:center;overflow:hidden;color:var(--crimson-deep);font-weight:700;flex:none;cursor:pointer}
+.profile-btn img{width:38px;height:38px;border-radius:50%;object-fit:cover}
+.profile-btn-guest{background:var(--indigo);color:#fff;border-color:transparent}
+.profile-menu{position:absolute;right:0;top:calc(100% + 8px);width:264px;max-width:86vw;background:var(--surface);border:1px solid var(--rule);border-radius:12px;box-shadow:0 12px 32px rgba(33,24,27,.16);padding:12px;z-index:60;display:grid;gap:4px}
+.profile-menu-head{display:flex;gap:10px;align-items:center;padding:2px 6px 10px;border-bottom:1px solid var(--rule);margin-bottom:6px;min-width:0}
+.profile-menu-face{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;border:1px solid var(--rule)}
+.profile-menu-face-fallback{display:grid;place-items:center;background:var(--blush);color:var(--crimson-deep);font-weight:700}
+.profile-menu-id{display:grid;min-width:0}
+.profile-menu-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile-menu-email{font-size:.8rem;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.profile-menu-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:10px;min-height:44px;font-weight:600;color:var(--ink);cursor:pointer}
+.profile-menu-item:hover{background:var(--blush)}
+.profile-menu .google-btn{width:100%;justify-content:center;margin:2px 0 4px}.account-card-connected{grid-template-columns:56px minmax(0,1fr) auto}.account-avatar{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid var(--rule)}.account-avatar-fallback{display:grid;place-items:center;background:var(--blush);color:var(--crimson-deep);font-family:"Cormorant Garamond",Georgia,serif;font-size:1.6rem;font-weight:700}.account-details{display:grid;gap:2px;min-width:0}.account-name{font-size:1rem}.account-details .account-email{font-size:.85rem;color:var(--ink-soft)}
 @media(max-width:767px){.form-grid{grid-template-columns:minmax(0,1fr)}.account-card{grid-template-columns:minmax(0,1fr) auto}.account-card-connected{grid-template-columns:48px minmax(0,1fr) auto}.account-card-connected .account-avatar{width:48px;height:48px}.account-provider{grid-column:1}.account-email{grid-column:1}.account-state{grid-column:3;grid-row:1}.account-details{grid-column:2}.account-card-connected{align-items:start}}
 /* reader */
 .reader-top{display:flex;gap:14px;align-items:center;margin-bottom:14px;flex-wrap:wrap}.reader-title{display:grid}.reader-layout{display:grid;grid-template-columns:1fr 180px;gap:18px;align-items:start}
@@ -202,7 +215,7 @@ select,input[type=text]{padding:10px;border:1px solid var(--rule);border-radius:
   .mobile-brand{font-size:1.02rem;gap:6px;min-width:0}
   .mobile-brand .brand-logo{width:28px;height:28px}
   .xp{padding:3px 9px;font-size:.7rem}
-  .top-actions .bell-btn,.top-actions .avatar{display:none}
+  .top-actions .bell-btn{display:none}
 }
 @media(max-width:520px){
   .bottom-nav button span{font-size:.65rem}

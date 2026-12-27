@@ -119,6 +119,8 @@ export default function Page() {
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [unlockToast, setUnlockToast] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{ title: string; message: string; confirmLabel: string; onConfirm: () => void | Promise<void> } | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
   const [petals, setPetals] = useState<number[]>([]);
   const [pendingBook, setPendingBook] = useState<Book | null>(null);
   const [pendingTitle, setPendingTitle] = useState('');
@@ -154,6 +156,23 @@ export default function Page() {
 
   // Custom confirm dialog (replaces native confirm()): shared modal below.
   const askConfirm = (opts: { title: string; message: string; confirmLabel: string; onConfirm: () => void | Promise<void> }) => setConfirmState(opts);
+
+  // Navbar profile dropdown: close on outside click / Escape.
+  useEffect(() => {
+    if (!profileOpen) return;
+    const onDown = (e: MouseEvent) => { if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setProfileOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [profileOpen]);
+
+  const signOutAccount = async () => {
+    await browserSupabase()?.auth.signOut();
+    userIdRef.current = 'guest'; setUserId('guest'); setAuthIdentityState(null);
+    loadUserLocal('guest'); void refreshBooks('guest');
+    showToast('Signed out. Books stay on this device.');
+  };
 
   // Unlock-moment chime (design.md §14: only on user tap). Synthesized with
   // WebAudio — no audio asset to ship; respects the volume setting.
@@ -793,17 +812,45 @@ export default function Page() {
           <div className="top-actions">
             <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
             <span className="xp" title="Experience points">{stats.xp} XP</span>
-            {supabaseConfigured() && !authIdentityState
-              ? <GoogleSignInButton onClick={googleSignIn} navbar />
-              : authIdentityState
-                ? <button className="account-avatar-btn" type="button" aria-label={`Account: ${authIdentityState.email}`} title={`${authIdentityState.name} · ${authIdentityState.email}`} onClick={() => show('settings')}>
-                    {authIdentityState.avatarUrl
-                      ? <img src={authIdentityState.avatarUrl} alt="" width="36" height="36" referrerPolicy="no-referrer" />
-                      : <span>{(authIdentityState.name || authIdentityState.email || 'G').trim().charAt(0).toUpperCase()}</span>}
-                  </button>
-                : null}
             <button className="icon-btn bell-btn" aria-label="Notifications" title="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}><Icon name="bell" size={19} /></button>
-            <button className="avatar" aria-label="Profile and settings" title={`${prefs.name} — profile & settings`} onClick={() => show('settings')}>{(prefs.name || 'R').trim().charAt(0).toUpperCase()}</button>
+            <div className="profile-wrap" ref={profileRef}>
+              <button
+                className={`profile-btn${authIdentityState ? '' : ' profile-btn-guest'}`}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={profileOpen}
+                aria-label={authIdentityState ? `Account: ${authIdentityState.email}` : 'Account'}
+                title={authIdentityState ? `${authIdentityState.name} · ${authIdentityState.email}` : 'Account'}
+                onClick={() => setProfileOpen(o => !o)}
+              >
+                {authIdentityState
+                  ? (authIdentityState.avatarUrl
+                      ? <img src={authIdentityState.avatarUrl} alt="" width="44" height="44" referrerPolicy="no-referrer" />
+                      : <span aria-hidden="true">{(authIdentityState.name || authIdentityState.email || 'G').trim().split(/\s+/).map(w => w.charAt(0)).slice(0, 2).join('').toUpperCase() || 'G'}</span>)
+                  : <Icon name="user" size={20} />}
+              </button>
+              {profileOpen && (
+                <div className="profile-menu" role="menu" aria-label="Account menu">
+                  <div className="profile-menu-head">
+                    {authIdentityState?.avatarUrl
+                      ? <img className="profile-menu-face" src={authIdentityState.avatarUrl} alt="" width="44" height="44" referrerPolicy="no-referrer" />
+                      : <span className="profile-menu-face profile-menu-face-fallback" aria-hidden="true">{authIdentityState ? (authIdentityState.name || authIdentityState.email || 'G').trim().split(/\s+/).map(w => w.charAt(0)).slice(0, 2).join('').toUpperCase() || 'G' : <Icon name="user" size={20} />}</span>}
+                    <span className="profile-menu-id">
+                      <strong className="profile-menu-name">{authIdentityState ? authIdentityState.name : 'Guest'}</strong>
+                      <span className="profile-menu-email">{authIdentityState ? authIdentityState.email : 'Not signed in'}</span>
+                    </span>
+                  </div>
+                  {authIdentityState ? <>
+                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="user" size={17} /> My Profile</button>
+                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="settings" size={17} /> Settings</button>
+                    <button type="button" role="menuitem" className="profile-menu-item" autoFocus onClick={() => { setProfileOpen(false); askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: signOutAccount }); }}><Icon name="close" size={17} /> Sign Out</button>
+                  </> : <>
+                    {supabaseConfigured() && <GoogleSignInButton onClick={googleSignIn} />}
+                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="settings" size={17} /> Settings</button>
+                  </>}
+                </div>
+              )}
+            </div>
           </div>
         </header>
         <input ref={fileRef} type="file" accept=".txt,.pdf,.epub,.docx,.jpg,.jpeg,.png" hidden onChange={e => { void handleFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -1032,7 +1079,7 @@ export default function Page() {
             <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
             <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
             {supabaseConfigured()
-              ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: async () => { await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setAuthIdentityState(null); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); } })}>Sign out</button>
+              ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: signOutAccount })}>Sign out</button>
               : <GoogleSignInButton onClick={googleSignIn} />}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
             {!showDelete
