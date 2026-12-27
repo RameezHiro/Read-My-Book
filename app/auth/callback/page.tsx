@@ -33,9 +33,26 @@ export default function AuthCallbackPage() {
       }
       sessionStorage.setItem(guardKey, 'processing');
 
+      // The browser client (detectSessionInUrl + PKCE) may already have
+      // exchanged the code during initialization. getSession() awaits that
+      // initialization, so check for its session before exchanging manually —
+      // a second exchange of a consumed code would wrongly report failure.
+      const { data: existing } = await sb.auth.getSession();
+      if (existing.session) {
+        sessionStorage.removeItem(guardKey);
+        window.location.replace('/#/');
+        return;
+      }
+
       const { data, error } = await sb.auth.exchangeCodeForSession(code);
       if (cancelled) return;
       if (error) {
+        const { data: raced } = await sb.auth.getSession();
+        if (raced.session) {
+          sessionStorage.removeItem(guardKey);
+          window.location.replace('/#/');
+          return;
+        }
         sessionStorage.removeItem(guardKey);
         window.location.replace('/#/?auth_error=exchange_failed');
         return;

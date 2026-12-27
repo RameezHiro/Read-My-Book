@@ -236,16 +236,24 @@ export default function Page() {
           setAuthIdentityState(initialIdentity);
           loadUserLocal(resolvedUid);
 
-          // Callback reached the app successfully; remove stale error/query
-          // parameters without touching the hash-based view routing.
-          const url = new URL(window.location.href);
-          if (url.searchParams.has('auth_error')) {
-            url.searchParams.delete('auth_error');
-            history.replaceState(history.state, '', url.pathname + url.hash);
+          // Callback reached the app successfully; remove any stale auth_error
+          // from the hash query (our router lives in the hash: #/?auth_error=…).
+          const hash = window.location.hash;
+          const qIndex = hash.indexOf('?');
+          if (qIndex >= 0) {
+            const params = new URLSearchParams(hash.slice(qIndex + 1));
+            if (params.has('auth_error')) {
+              params.delete('auth_error');
+              const qs = params.toString();
+              const cleanHash = hash.slice(0, qIndex) + (qs ? `?${qs}` : '');
+              history.replaceState(history.state, '', window.location.pathname + cleanHash);
+            }
           }
         } else {
-          const authError = new URL(window.location.href).searchParams.get('auth_error');
-          if (authError) showToast('Google sign-in could not be completed. Please try again.', 'error');
+          const hashParams = new URLSearchParams((window.location.hash.split('?')[1] || ''));
+          if (hashParams.has('auth_error') || new URL(window.location.href).searchParams.has('auth_error')) {
+            showToast('Google sign-in could not be completed. Please try again.', 'error');
+          }
         }
         const { data: authSubscription } = sb.auth.onAuthStateChange((_event, session) => {
           const identity = authIdentity(session?.user);

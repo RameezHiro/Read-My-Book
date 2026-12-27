@@ -165,6 +165,7 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   `accounts.google.com` with the project's client_id.
 
 - **FIXED 26 Dec (except SSR):** prefs/stats keyed per user (`readora-*:userId`, legacy migrated to guest bucket); stale-userId init fixed (resolved uid used); sign-out refreshes to guest library; offline + in-app-browser sign-in states handled. Remaining deviation: `@supabase/supabase-js` localStorage session instead of `@supabase/ssr` cookies (functional, noted).
+- **FIXED 27 Dec (PKCE callback residue):** callback checked for the client-auto-exchanged session before manually exchanging the code (double-exchange reported a false `exchange_failed`), and stale `auth_error` is now stripped from the hash query on successful session restore. User confirmed fresh-incognito Google sign-in works; env URL `/rest/v1` corrected manually in Vercel (code also normalizes).
 
 ### B-10 · Recall server path strips fields the plan requires — FIXED
 - **FIXED 26 Dec (code, untested live — needs Sarvam key):** explanation + sourceIndex preserved and validated, prompt capped at ~6,000 chars, one retry on bad output, out-of-range answerIndex rejected (no silent option-0 fallback).
