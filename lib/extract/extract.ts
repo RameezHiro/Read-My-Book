@@ -219,7 +219,9 @@ export async function sniffFile(file: File): Promise<void> {
   }
   if (ext === 'txt') {
     let text: string;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(head); }
+    // FUNC-003: stream-mode decode — a multi-byte char (e.g. Devanagari, 3 bytes)
+    // split at the 4096-byte cut must not reject an otherwise valid TXT file.
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(head, { stream: true }); }
     catch { throw new ExtractError('unsupported'); } // binary renamed .txt
     const controls = [...text].filter(c => { const n = c.charCodeAt(0); return n < 9 || (n > 13 && n < 32); }).length;
     if (text.length && controls / text.length > 0.05) throw new ExtractError('unsupported');

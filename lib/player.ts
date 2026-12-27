@@ -42,6 +42,16 @@ export async function fetchTts(userId: string, text: string, voice: VoicePreset,
     return { blob, status: 200 };
   } catch { return { blob: null, status: 0 }; }
 }
+/** SRV-001: pre-generated Sarvam clips for the sample book (public/sample-audio).
+ *  Guests hear a real character voice with no account and no per-play API cost. */
+export async function fetchSampleAudio(gender: string, sentenceIndex: number): Promise<Blob | null> {
+  const dir = gender === 'male' ? 'ren' : 'hana';
+  const n = String(sentenceIndex + 1).padStart(2, '0');
+  const r = await fetch(`/sample-audio/${dir}/${n}.mp3`);
+  if (!r.ok) return null;
+  return r.blob();
+}
+
 export async function fetchTtsBlob(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<Blob | null> {
   return (await fetchTts(userId, text, voice, lang, demo)).blob;
 }

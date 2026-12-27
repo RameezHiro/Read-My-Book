@@ -48,12 +48,18 @@ export async function DELETE(req: Request) {
     const user = await getUser(req);
     const sb = supabaseAdmin();
     if (sb && !user.guest) {
-      // B-05: remove every server row for this user, then the auth user itself.
+      // B-05 + SEC-001: remove every server row, then the auth user. Any failure
+      // is reported as failure — never a false "deleted".
+      let failed = false;
       for (const t of ['daily_activity', 'unlocks', 'recall_attempts', 'usage_ledger', 'preferences'] as const) {
-        await sb.from(t).delete().eq('user_id', user.id).then(() => {}, () => {});
+        const { error } = await sb.from(t).delete().eq('user_id', user.id);
+        if (error) failed = true;
       }
-      await sb.from('profiles').delete().eq('id', user.id).then(() => {}, () => {});
-      await sb.auth.admin.deleteUser(user.id).then(() => {}, () => {});
+      const { error: profileError } = await sb.from('profiles').delete().eq('id', user.id);
+      if (profileError) failed = true;
+      const { error: authError } = await sb.auth.admin.deleteUser(user.id);
+      if (authError) failed = true;
+      if (failed) return Response.json({ code: 'UPSTREAM_FAILED', message: 'Could not delete your account. Please try again.' }, { status: 500 });
     }
     deleteState(user.id); memPrefs.delete(user.id);
     return Response.json({ ok: true });

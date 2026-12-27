@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db, listBooks } from '@/lib/db';
 import { fileToBook, renderPdfPageJpeg, sampleBook, ExtractError } from '@/lib/extract/extract';
 import { cleanText, splitSentences, uid } from '@/lib/extract/cleanup';
-import { fetchTts, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, setPlayerVolume, storageBytes, type SpeakHandle } from '@/lib/player';
+import { fetchTts, fetchSampleAudio, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, setPlayerVolume, storageBytes, type SpeakHandle } from '@/lib/player';
 import { api, authIdentity, browserSupabase, restoreBrowserSession, supabaseConfigured, type AuthIdentity } from '@/lib/supabase-browser';
 import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
@@ -203,6 +203,9 @@ export default function Page() {
   const persistStats = useCallback((s: Stats, goal?: number) => { setStats(s); try { localStorage.setItem(`readora-stats:${userIdRef.current}`, JSON.stringify(s)); } catch {} }, []);
   const persistPrefs = useCallback((p: Prefs) => { setPrefs(p); try { localStorage.setItem(`readora-prefs:${userIdRef.current}`, JSON.stringify(p)); } catch {} }, []);
   const loadUserLocal = useCallback((uid: string) => {
+    // SEC-003: reset to defaults first so a new identity never inherits the
+    // previous identity's in-memory prefs/stats (and then saves them as its own).
+    setPrefs({ ...DEFAULT_PREFS }); setStats(emptyStats());
     try { const p = JSON.parse(localStorage.getItem(`readora-prefs:${uid}`) || 'null'); if (p) setPrefs({ ...DEFAULT_PREFS, ...p }); } catch {}
     try { const s = JSON.parse(localStorage.getItem(`readora-stats:${uid}`) || 'null'); if (s) setStats({ ...emptyStats(), ...s }); } catch {}
   }, []);
@@ -234,9 +237,10 @@ export default function Page() {
   const refreshBooks = useCallback(async (uidv: string) => { const rows = await listBooks(uidv); booksRef.current = rows; setBooks(rows); }, []);
 
   // D-18: hash routing — view/book in the URL so Back, refresh and deep links work.
-  const syncHash = useCallback((v: View, bookId?: string) => {
+  const syncHash = useCallback((v: View, bookId?: string, push = false) => {
     const h = v === 'reader' && bookId ? `#/read/${bookId}` : v === 'landing' || v === 'home' ? '#/' : `#/${v}`;
-    try { history.replaceState(null, '', h); } catch {}
+    // UI-002: user navigation pushes a history entry so Back returns inside the app.
+    try { if (push) history.pushState(null, '', h); else history.replaceState(null, '', h); } catch {}
   }, []);
   const applyHash = useCallback(async () => {
     const m = location.hash.match(/^#\/read\/(.+)$/);
@@ -245,7 +249,8 @@ export default function Page() {
       const found = id === 'sample' ? sampleBook() : booksRef.current.find(b => b.id === id);
       if (found) { void openBook(found); return; }
     }
-    const v = location.hash.replace('#/', '').split('/')[0];
+    const v = location.hash.replace('#/', '').split('/')[0].split('?')[0];
+    if (!v) { setView('home'); return; }
     if ((['landing', 'home', 'library', 'achievements', 'rewards', 'settings'] as View[]).includes(v as View)) setView(v as View);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -410,8 +415,10 @@ export default function Page() {
   }, []);
 
   const savePos = useCallback(async (book: Book, ci: number, si: number) => {
+    // FUNC-001: never put() a possibly file-less list row back — it would erase
+    // the stored original file. Position lives in `positions`; patch fields only.
     book.pos = { chapter: ci, sentence: si }; book.lastOpened = Date.now();
-    await db.books.put(book).catch(() => {});
+    if (book.id !== 'sample') await db.books.update(book.id, { pos: book.pos, lastOpened: book.lastOpened }).catch(() => {});
     await db.positions.put({ bookId: book.id, userId, chapter: ci, sentence: si, updatedAt: Date.now() }).catch(() => {});
   }, [userId]);
 
@@ -428,11 +435,18 @@ export default function Page() {
     const sents = book.chapters[ci]?.sentences || [];
     setSrAnnounce(sents.length ? `${book.chapters[ci]?.title || 'Chapter'}, sentence ${Math.min(si + 1, sents.length)} of ${sents.length}` : '');
     if (si >= sents.length) { setPreparing(false); setPlaying(false); finishChapter(book, ci); return; }
-    const voice = voiceById(prefs.voice);
+    // FUNC-002: read live prefs via ref — playFrom recurses per sentence with a
+    // stale closure otherwise, so voice/speed changes were ignored mid-playback.
+    const livePrefs = prefsRef.current;
+    const voice = voiceById(livePrefs.voice);
     const sent = sents[si];
-    // prefetch exactly one ahead (plan.md 10.1.3)
-    prefetchOneAhead(userId, sents[si + 1]?.text, voice, sent.lang, prefs.demo);
-    const tts = await fetchTts(userId, sent.text, voice, sent.lang, prefs.demo).catch(() => ({ blob: null, status: 0 } as { blob: Blob | null; status: number; message?: string }));
+    // prefetch exactly one ahead (plan.md 10.1.3) — sample uses static clips, no paid prefetch
+    if (book.id !== 'sample') prefetchOneAhead(userId, sents[si + 1]?.text, voice, sent.lang, livePrefs.demo);
+    // SRV-001: sample book plays pre-generated Sarvam clips (works for guests, no API cost)
+    const sampleBlob = book.id === 'sample' ? await fetchSampleAudio(voice.gender, si).catch(() => null) : null;
+    const tts = sampleBlob
+      ? { blob: sampleBlob, status: 200 }
+      : await fetchTts(userId, sent.text, voice, sent.lang, livePrefs.demo).catch(() => ({ blob: null, status: 0 } as { blob: Blob | null; status: number; message?: string }));
     if (token !== tokenRef.current) return;
     setPreparing(false);
     const blob = tts.blob;
@@ -442,7 +456,7 @@ export default function Page() {
     if (!blob && !('speechSynthesis' in window)) { setFailedSent(si); setPlaying(false); showToast("Couldn't voice this sentence. Retry.", 'error'); return; }
     speakStartRef.current = Date.now(); // E-01: credit real playback time, not char estimate
     handleRef.current = speakSentence({
-      blob, text: sent.text, voice, speed: prefs.speed, lang: sent.lang,
+      blob, text: sent.text, voice, speed: prefsRef.current.speed, lang: sent.lang,
       onEnd: () => {
         if (token !== tokenRef.current) return;
         handleRef.current = null;
@@ -625,8 +639,8 @@ export default function Page() {
     void db.positions.get(book.id).then(row => {
       if (row && row.updatedAt >= (book.lastOpened || 0)) { setChapterIdx(row.chapter); setSentIdx(row.sentence); }
     }).catch(() => {});
-    if (book.id !== 'sample') { book.lastOpened = Date.now(); void db.books.put(book).catch(() => {}); }
-    setView('reader'); syncHash('reader', book.id); window.scrollTo(0, 0);
+    if (book.id !== 'sample') { book.lastOpened = Date.now(); void db.books.update(book.id, { lastOpened: book.lastOpened }).catch(() => {}); }
+    setView('reader'); syncHash('reader', book.id, true); window.scrollTo(0, 0);
   };
 
   const handleFile = async (file: File | undefined) => {
@@ -712,7 +726,7 @@ export default function Page() {
       const sents = splitSentences(cleanText(text));
       book.chapters = [...book.chapters, { id: uid(), title: `Scanned page ${pageNum}`, order: book.chapters.length, sentences: sents }];
       setCurrent(book);
-      if (book.id !== 'sample') await db.books.put(book);
+      if (book.id !== 'sample') await db.books.update(book.id, { chapters: book.chapters, pendingPages: book.pendingPages, ocrText: book.ocrText });
       setBooks(prev => prev.map(b => (b.id === book.id ? book : b)));
       showToast(`Page ${pageNum} read (${sents.length} sentences).`);
     } catch (e: any) { showToast(e?.message || 'Couldn’t read that page.', 'error'); }
@@ -728,7 +742,7 @@ export default function Page() {
   const continueBook = [...books].sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0))[0];
   const nextVoice = VOICES.find(v => !unlocked(v.id));
 
-  const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); syncHash(v); };
+  const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); syncHash(v, undefined, true); };
 
   const previewVoice = (vId: string, select = true) => {
     if (!unlocked(vId)) { showToast(`Locked — ${voiceById(vId).short}: ${unlockLabel(vId)}.`); return; }
@@ -749,7 +763,11 @@ export default function Page() {
   };
 
   const clearLocalData = async () => {
-    await db.books.clear(); await db.audioCache.clear(); await db.positions.clear();
+    // SEC-002: only the current identity's rows — other accounts on this device keep theirs.
+    const uid = userIdRef.current;
+    await db.books.where('userId').equals(uid).delete();
+    await db.audioCache.where('userId').equals(uid).delete();
+    await db.positions.filter(r => r.userId === uid).delete();
     setBooks([]); persistStats(emptyStats()); setCurrent(null); setView('home');
     showToast('Local data cleared.');
   };
@@ -987,7 +1005,7 @@ export default function Page() {
                   {renamingId === b.id ? (
                     <div className="actions">
                       <input type="text" value={renameValue} onChange={e => setRenameValue(e.target.value)} aria-label="New title" autoFocus onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLElement)?.click(); }} />
-                      <button className="btn primary small" onClick={async () => { const t = renameValue.trim(); if (t) { const nb = { ...b, title: t }; await db.books.put(nb); setBooks(books.map(x => x.id === b.id ? nb : x)); } setRenamingId(null); }}>Save</button>
+                      <button className="btn primary small" onClick={async () => { const t = renameValue.trim(); if (t) { const nb = { ...b, title: t }; await db.books.update(b.id, { title: t }); setBooks(books.map(x => x.id === b.id ? nb : x)); } setRenamingId(null); }}>Save</button>
                       <button className="btn secondary small" onClick={() => setRenamingId(null)}>Cancel</button>
                     </div>
                   ) : deletingId === b.id ? (
@@ -1078,7 +1096,7 @@ export default function Page() {
             <label className="check"><input type="checkbox" checked={prefs.recallOn} onChange={e => applyPrefs({ recallOn: e.target.checked })} /> Recall check after a session</label>
             <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
             <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
-            {supabaseConfigured()
+            {authIdentityState
               ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: signOutAccount })}>Sign out</button>
               : <GoogleSignInButton onClick={googleSignIn} />}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
@@ -1089,7 +1107,7 @@ export default function Page() {
                   <p className="muted">This removes your cloud data and the books on this device. Type <strong>delete</strong> to confirm. This cannot be undone.</p>
                   <label>Type delete to confirm <input type="text" value={delText} onChange={e => setDelText(e.target.value)} autoFocus /></label>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button className="btn danger-ghost" type="button" disabled={delText.trim().toLowerCase() !== 'delete'} onClick={async () => { await api('/api/me', { method: 'DELETE' }).catch(() => {}); setShowDelete(false); setDelText(''); await clearLocalData(); showToast('Account deleted. Local books removed from this device.'); }}>Delete my account</button>
+                    <button className="btn danger-ghost" type="button" disabled={delText.trim().toLowerCase() !== 'delete'} onClick={async () => { const r = await api('/api/me', { method: 'DELETE' }).catch(() => null); if (!r || !r.ok) { showToast('Account could not be deleted. Please try again.', 'error'); return; } setShowDelete(false); setDelText(''); await browserSupabase()?.auth.signOut(); await clearLocalData(); showToast('Account deleted. Local books removed from this device.'); }}>Delete my account</button>
                     <button className="btn secondary" type="button" onClick={() => { setShowDelete(false); setDelText(''); }}>Cancel</button>
                   </div>
                 </div>}

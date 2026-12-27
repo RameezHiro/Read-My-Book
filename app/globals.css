@@ -43,7 +43,7 @@ button,input,select{font:inherit}button{cursor:pointer}:focus-visible{outline:2p
 main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
 .top-actions{display:flex;gap:10px;align-items:center;margin-left:auto}.account-nav-email{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.82rem}.xp{background:var(--blush);border-radius:999px;padding:4px 12px;font-weight:700;color:var(--crimson-deep);font-size:.85rem;white-space:nowrap;flex:none;display:inline-flex;align-items:center;gap:4px}
-.icon-btn{background:none;border:1px solid var(--rule);border-radius:50%;width:44px;height:44px;display:grid;place-items:center;flex:none}
+.icon-btn{background:none;border:1px solid var(--rule);border-radius:50%;width:44px;height:44px;display:grid;place-items:center;flex:none;color:var(--ink)}
 .avatar{width:44px;height:44px;border-radius:50%;background:var(--indigo);color:#fff;display:grid;place-items:center;font-weight:700;border:0;cursor:pointer;font-family:inherit;flex:none}
 .mobile-brand{display:none}
 .view{display:none}.view.active{display:block}
@@ -118,7 +118,7 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 sentence,.sent{cursor:pointer;border-radius:6px;padding:1px 2px;transition:background .15s}.sent:hover{background:var(--blush)}
 .sent.current{background:var(--blush);box-shadow:inset 3px 0 0 var(--crimson)}
 .mini-player,.player{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
-.round{width:44px;height:44px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);font-size:1rem;flex:none}
+.round{width:44px;height:44px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);font-size:1rem;flex:none;color:var(--ink)}
 .round.play{background:var(--crimson);color:#fff;border-color:var(--crimson)}.round.big{width:56px;height:56px;font-size:1.3rem}
 .track{flex:1;min-width:0}.time{font-size:.85rem;color:var(--ink-soft);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cat{text-align:right;color:var(--ink-soft);font-size:.85rem;font-style:italic;margin-top:8px}
@@ -167,7 +167,7 @@ select,input[type=text]{padding:10px;border:1px solid var(--rule);border-radius:
 .profile-menu-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:10px;min-height:44px;font-weight:600;color:var(--ink);cursor:pointer}
 .profile-menu-item:hover{background:var(--blush)}
 .profile-menu .google-btn{width:100%;justify-content:center;margin:2px 0 4px}.account-card-connected{grid-template-columns:56px minmax(0,1fr) auto}.account-avatar{width:56px;height:56px;border-radius:50%;object-fit:cover;border:1px solid var(--rule)}.account-avatar-fallback{display:grid;place-items:center;background:var(--blush);color:var(--crimson-deep);font-family:"Cormorant Garamond",Georgia,serif;font-size:1.6rem;font-weight:700}.account-details{display:grid;gap:2px;min-width:0}.account-name{font-size:1rem}.account-details .account-email{font-size:.85rem;color:var(--ink-soft)}
-@media(max-width:767px){.form-grid{grid-template-columns:minmax(0,1fr)}.account-card{grid-template-columns:minmax(0,1fr) auto}.account-card-connected{grid-template-columns:48px minmax(0,1fr) auto}.account-card-connected .account-avatar{width:48px;height:48px}.account-provider{grid-column:1}.account-email{grid-column:1}.account-state{grid-column:3;grid-row:1}.account-details{grid-column:2}.account-card-connected{align-items:start}}
+@media(max-width:767px){.form-grid{grid-template-columns:minmax(0,1fr)}.account-card:not(.account-card-guest){grid-template-columns:minmax(0,1fr) auto}.account-card-connected{grid-template-columns:48px minmax(0,1fr) auto}.account-card-connected .account-avatar{width:48px;height:48px}.account-provider{grid-column:1}.account-email{grid-column:1}.account-state{grid-column:3;grid-row:1}.account-details{grid-column:2}.account-card-connected{align-items:start}}
 /* reader */
 .reader-top{display:flex;gap:14px;align-items:center;margin-bottom:14px;flex-wrap:wrap}.reader-title{display:grid}.reader-layout{display:grid;grid-template-columns:1fr 180px;gap:18px;align-items:start}
 .reader-side{text-align:center;color:var(--ink-soft);font-style:italic}.side-portrait{background:var(--blush);border-radius:var(--radius);padding:10px}.side-character{min-height:230px;height:230px}.confirm-card{max-width:420px}.confirm-card h2{font-family:"Cormorant Garamond",serif;margin:.1em 0 .4em}

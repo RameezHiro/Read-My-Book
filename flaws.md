@@ -446,6 +446,7 @@ Open:
 
 > **Update 26 Dec:** SR sentence announcements (aria-live), modal return-focus, streak-bar contrast (ink-soft), `listBooks` metadata projection (file blobs loaded on open), SHA-1 audio-cache keys, and the 1100px desktop breakpoint (tablet = drawer + bottom bar, verified at 900px) are FIXED. `putAudio` cursor eviction done earlier.
 > **Update 27 Dec:** unlock-moment chime (WebAudio-synthesized on tap, design §14), reader side portrait reusing girl/boy hero art by voice gender, and the last native `confirm()`s (sign-out, remove-books) replaced with the shared custom confirm modal — FIXED, verified live.
+> **Update 27 Dec (Audit.md Immediate list):** FUNC-001 field-level book updates (no file-less put() writes on savePos/open/rename/OCR), SEC-001 honest delete-account failure + client status check/sign-out, SEC-002 per-user local deletion, SEC-003 identity reset before loading stored prefs/stats, FUNC-002 live prefs ref in playFrom (voice/speed changes apply mid-playback), FUNC-003 streaming UTF-8 sniff for Hindi TXT (+ regression test), UI-002 pushState navigation (Back stays in app, verified), UI-003 ink colour on round/icon buttons, UI-004 guest account-card scope fix, SRV-001 pre-generated Sarvam sample clips (guest-safe, no per-play cost), SRV-008 guests no longer see Sign out in Settings — FIXED, verified live. `Audit.md` committed alongside.
 
 ## 8. What actually passes (keep doing these)
 
