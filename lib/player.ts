@@ -100,17 +100,27 @@ export function speakSentence(opts: {
   function fallback() {
     mode = 'basic';
     if (!('speechSynthesis' in window)) return finish();
-    const clean = text.replace(/[*_#`>]/g, '');
-    const u = new SpeechSynthesisUtterance(clean);
-    const v = pickBrowserVoice(voice, lang);
-    if (v) u.voice = v;
-    u.lang = v?.lang || lang;
-    u.pitch = browserPitch(voice);
-    u.volume = playerVolume;
-    u.rate = voice.rate * speed;
-    u.onend = finish;
-    u.onerror = () => finish();
-    speechSynthesis.speak(u);
+    const speakNow = () => {
+      if (stopped) return;
+      const clean = text.replace(/[*_#`>]/g, '');
+      const u = new SpeechSynthesisUtterance(clean);
+      const v = pickBrowserVoice(voice, lang);
+      if (v) u.voice = v;
+      else if (lang === 'hi-IN') u.lang = lang; // no voice loaded: let the engine default instead of pinning a code it may not have
+      u.pitch = browserPitch(voice);
+      u.volume = playerVolume;
+      u.rate = voice.rate * speed;
+      u.onend = finish;
+      u.onerror = () => finish();
+      speechSynthesis.speak(u);
+    };
+    // Chrome/Edge often report zero voices until voiceschanged fires; speaking
+    // before that can silently stall. Wait briefly for the list, then speak anyway.
+    if (speechSynthesis.getVoices().length) { speakNow(); return; }
+    let done = false;
+    const proceed = () => { if (done) return; done = true; speechSynthesis.removeEventListener('voiceschanged', proceed); speakNow(); };
+    speechSynthesis.addEventListener('voiceschanged', proceed);
+    setTimeout(proceed, 600);
   }
   return {
     stop() {
