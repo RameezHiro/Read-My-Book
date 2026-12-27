@@ -118,6 +118,7 @@ export default function Page() {
   const [userScrolled, setUserScrolled] = useState(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [unlockToast, setUnlockToast] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{ title: string; message: string; confirmLabel: string; onConfirm: () => void | Promise<void> } | null>(null);
   const [petals, setPetals] = useState<number[]>([]);
   const [pendingBook, setPendingBook] = useState<Book | null>(null);
   const [pendingTitle, setPendingTitle] = useState('');
@@ -150,6 +151,34 @@ export default function Page() {
     if (toastT.current) clearTimeout(toastT.current);
     if (kind === 'info') toastT.current = setTimeout(() => setToast(''), 4000);
   }, []);
+
+  // Custom confirm dialog (replaces native confirm()): shared modal below.
+  const askConfirm = (opts: { title: string; message: string; confirmLabel: string; onConfirm: () => void | Promise<void> }) => setConfirmState(opts);
+
+  // Unlock-moment chime (design.md §14: only on user tap). Synthesized with
+  // WebAudio — no audio asset to ship; respects the volume setting.
+  const playChime = () => {
+    try {
+      const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return;
+      const ctx = new Ctor();
+      const vol = (prefsRef.current.volume ?? 1) * 0.16;
+      const now = ctx.currentTime;
+      [1318.51, 1760].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0, now + i * 0.09);
+        gain.gain.linearRampToValueAtTime(vol, now + i * 0.09 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.55);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now + i * 0.09);
+        osc.stop(now + i * 0.09 + 0.6);
+      });
+      setTimeout(() => void ctx.close().catch(() => {}), 1200);
+    } catch {}
+  };
 
   // B-09: prefs/stats keyed by user so a second account on this device doesn't inherit the first's.
   const persistStats = useCallback((s: Stats, goal?: number) => { setStats(s); try { localStorage.setItem(`readora-stats:${userIdRef.current}`, JSON.stringify(s)); } catch {} }, []);
@@ -297,12 +326,12 @@ export default function Page() {
   // §6: return focus to the trigger when a modal closes.
   const lastFocusRef = useRef<Element | null>(null);
   useEffect(() => {
-    if ((recallQs || showOnboarding) && !lastFocusRef.current) lastFocusRef.current = document.activeElement;
-    if (!recallQs && !showOnboarding && lastFocusRef.current) {
+    if ((recallQs || showOnboarding || confirmState) && !lastFocusRef.current) lastFocusRef.current = document.activeElement;
+    if (!recallQs && !showOnboarding && !confirmState && lastFocusRef.current) {
       (lastFocusRef.current as HTMLElement | null)?.focus?.();
       lastFocusRef.current = null;
     }
-  }, [recallQs, showOnboarding]);
+  }, [recallQs, showOnboarding, confirmState]);
 
   // Returning and first-time users enter the dashboard (design.md screenshot 2).
   // The onboarding modal is shown after entering the app, not by replacing the
@@ -705,10 +734,12 @@ export default function Page() {
     setBooks([]); persistStats(emptyStats()); setCurrent(null); setView('home');
     showToast('Local data cleared.');
   };
-  const clearData = async () => {
-    if (!confirm('Remove all books and progress from this device?')) return;
-    await clearLocalData();
-  };
+  const clearData = () => askConfirm({
+    title: 'Remove my books & progress?',
+    message: 'This removes all books and listening progress from this device. This cannot be undone.',
+    confirmLabel: 'Remove everything',
+    onConfirm: clearLocalData,
+  });
 
   const goPage = async (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click(); } };
 
@@ -1001,7 +1032,7 @@ export default function Page() {
             <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
             <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
             {supabaseConfigured()
-              ? <button className="btn secondary" type="button" onClick={async () => { if (!confirm('Sign out? Your books stay on this device unless you remove them below.')) return; await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setAuthIdentityState(null); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); }}>Sign out</button>
+              ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: async () => { await browserSupabase()?.auth.signOut(); userIdRef.current = 'guest'; setUserId('guest'); setAuthIdentityState(null); loadUserLocal('guest'); void refreshBooks('guest'); showToast('Signed out. Books stay on this device.'); } })}>Sign out</button>
               : <GoogleSignInButton onClick={googleSignIn} />}
             <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
             {!showDelete
@@ -1048,7 +1079,7 @@ export default function Page() {
                 {!sentences.length && <p className="muted">No text yet — if this is a scan, use “Read scanned page” above.</p>}
               </div>
             </article>
-            <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><span className={`voice-face ${voiceById(prefs.voice).cls} side-face`}>{voiceById(prefs.voice).short.charAt(0)}</span></div><p>{voiceById(prefs.voice).short} · {voiceById(prefs.voice).desc}</p></aside>
+            <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><HeroCharacterArt voiceId={prefs.voice} className="side-character" /></div><p>{voiceById(prefs.voice).short} · {voiceById(prefs.voice).desc}</p></aside>
           </div>
           {userScrolled && playing && <button className="btn secondary small back-to-reading" onClick={scrollBackToSentence}>Back to reading position</button>}
           <div className={`player card ${playerExpanded ? 'expanded' : ''}`}>
@@ -1124,8 +1155,19 @@ export default function Page() {
         </div>
       </div>}
 
+      {confirmState && <div className="modal" role="dialog" aria-modal="true" aria-label={confirmState.title} onKeyDown={modalKey(() => setConfirmState(null))}>
+        <div className="modal-card confirm-card">
+          <h2>{confirmState.title}</h2>
+          <p className="muted">{confirmState.message}</p>
+          <div className="modal-actions">
+            <button className="btn secondary" autoFocus onClick={() => setConfirmState(null)}>Cancel</button>
+            <button className="btn primary" onClick={async () => { const action = confirmState.onConfirm; setConfirmState(null); await action(); }}>{confirmState.confirmLabel}</button>
+          </div>
+        </div>
+      </div>}
+
       {unlockToast && !playing && (
-        <button className="unlock-toast" onClick={() => { const id = unlockToast; setUnlockToast(null); setPetals([0, 1, 2, 3, 4, 5, 6, 7]); setTimeout(() => setPetals([]), 900); previewVoice(id); }}>
+        <button className="unlock-toast" onClick={() => { const id = unlockToast; setUnlockToast(null); setPetals([0, 1, 2, 3, 4, 5, 6, 7]); setTimeout(() => setPetals([]), 900); playChime(); previewVoice(id); }}>
           {petals.map(i => <span key={i} className="petal-bit" style={{ marginLeft: `${(i - 3.5) * 18}px`, animationDelay: `${i * 40}ms` }} aria-hidden="true" />)}
           {voiceById(unlockToast).name} unlocked — tap to preview
         </button>

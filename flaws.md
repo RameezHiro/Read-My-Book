@@ -444,6 +444,7 @@ Open:
 
 
 > **Update 26 Dec:** SR sentence announcements (aria-live), modal return-focus, streak-bar contrast (ink-soft), `listBooks` metadata projection (file blobs loaded on open), SHA-1 audio-cache keys, and the 1100px desktop breakpoint (tablet = drawer + bottom bar, verified at 900px) are FIXED. `putAudio` cursor eviction done earlier.
+> **Update 27 Dec:** unlock-moment chime (WebAudio-synthesized on tap, design §14), reader side portrait reusing girl/boy hero art by voice gender, and the last native `confirm()`s (sign-out, remove-books) replaced with the shared custom confirm modal — FIXED, verified live.
 
 ## 8. What actually passes (keep doing these)
 
