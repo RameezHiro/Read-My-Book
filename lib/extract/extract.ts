@@ -1,6 +1,6 @@
 // Browser-side extractors (plan.md 8.2) — files never leave the device here.
 import type { Book, BookFormat } from '../types';
-import { hashFile, splitSentences, toChapters, uid } from './cleanup';
+import { cleanText, hashFile, splitSentences, toChapters, uid } from './cleanup';
 
 export interface RawChapter { title: string; paragraphs: string[]; }
 const checkAbort = (signal?: AbortSignal) => { if (signal?.aborted) throw new DOMException('Aborted', 'AbortError'); };
@@ -30,12 +30,27 @@ export async function extractPdf(f: File, onP: (i: number, n: number) => void, s
     onP(i, pdf.numPages);
     const page = await pdf.getPage(i);
     const tc = await page.getTextContent();
-    const s = tc.items.map((it: any) => it.str).join(' ');
+    // FUNC-005: rebuild lines by y-position (and pages with \f) so repeated
+    // running headers/page numbers can be stripped by cleanText, and hyphen
+    // joins ("har-\nbour") resolve — joining all items with spaces lost both.
+    const linesMap = new Map<number, any[]>();
+    for (const it of tc.items as any[]) {
+      const y = Math.round((it.transform?.[5] || 0) / 2) * 2;
+      const arr = linesMap.get(y) || [];
+      arr.push(it);
+      linesMap.set(y, arr);
+    }
+    const s = [...linesMap.entries()].sort((a, b) => b[0] - a[0])
+      .map(([, items]) => items.sort((a: any, b: any) => (a.transform?.[4] || 0) - (b.transform?.[4] || 0)).map((it: any) => it.str).join(' '))
+      .join('\n');
     if (s.trim().length < 50) pendingPages.push(i); // scanned page → lazy OCR
     pageTexts.push(s);
-    text += `\n\n${s}`;
+    text += `\n\f\n${s}`;
   }
   if (!text.trim() && !pendingPages.length) throw new ExtractError('no-text');
+  // FUNC-005: strip running headers/page numbers across pages before chaptering.
+  const cleanedPages = cleanText(pageTexts.join('\f')).split('\n\n');
+  const chapterPages = cleanedPages.length === pageTexts.length ? cleanedPages : pageTexts;
   // F-04: PDF outline (bookmarks) → chapters by page range.
   let chapters: RawChapter[] | undefined;
   try {
@@ -59,7 +74,7 @@ export async function extractPdf(f: File, onP: (i: number, n: number) => void, s
       chapters = entries.map((e, idx) => {
         const end = idx + 1 < entries.length ? entries[idx + 1].page - 1 : pageTexts.length;
         const start = idx === 0 ? 1 : e.page;
-        const paras = pageTexts.slice(start - 1, Math.max(start, end)).filter(t => t.trim());
+        const paras = chapterPages.slice(start - 1, Math.max(start, end)).filter(t => t.trim());
         return { title: e.title, paragraphs: paras.length ? paras : [`(pages ${start}–${end})`] };
       }).filter(c => c.paragraphs.some(p => p.trim()));
       if (chapters.length < 2) chapters = undefined;
@@ -97,7 +112,7 @@ export async function extractDocx(f: File, signal?: AbortSignal): Promise<{ text
   return { text, chapters: anyHeading && chapters.length >= 1 ? chapters : (chapters.length ? chapters : undefined) };
 }
 
-export async function extractEpub(f: File, onP: (i: number, n: number) => void, signal?: AbortSignal): Promise<{ text: string; chapters?: RawChapter[] }> {
+export async function extractEpub(f: File, onP: (i: number, n: number) => void, signal?: AbortSignal): Promise<{ text: string; chapters?: RawChapter[]; metaTitle?: string }> {
   const { default: JSZip } = await import('jszip');
   let zip;
   try { zip = await JSZip.loadAsync(f); } catch { throw new ExtractError('bad-epub'); }
@@ -116,6 +131,8 @@ export async function extractEpub(f: File, onP: (i: number, n: number) => void, 
   // later spine documents). Resolve hrefs relative to the OPF, normalising ./ ../
   const docParser = new DOMParser();
   const opfDoc = docParser.parseFromString(opf, 'application/xml');
+  // FUNC-020: prefer the book's own dc:title over the file name.
+  const metaTitle = (opfDoc.getElementsByTagName('dc:title')[0]?.textContent || (opf.match(/<dc:title[^>]*>([^<]+)<\/dc:title>/) || [])[1] || '').replace(/\s+/g, ' ').trim().slice(0, 160) || undefined;
   const idHref: Record<string, string> = {};
   opfDoc.querySelectorAll('item').forEach(el => {
     const id = el.getAttribute('id'), href = el.getAttribute('href');
@@ -147,10 +164,27 @@ export async function extractEpub(f: File, onP: (i: number, n: number) => void, 
     return d;
   };
   // F-04: each spine document is a chapter; title from <title>/first heading.
+  // FUNC-004: collect innermost block elements only (no ancestor/descendant
+  // duplicates); a list item's own text excludes its nested list.
+  const ownText = (el: Element) => {
+    if (el.tagName === 'LI') {
+      const parts: string[] = [];
+      el.childNodes.forEach(n => {
+        if (n.nodeType === 3) parts.push(n.textContent || '');
+        else if (n.nodeType === 1 && !['UL', 'OL'].includes((n as Element).tagName)) parts.push((n as Element).textContent || '');
+      });
+      return parts.join(' ');
+    }
+    return el.textContent || '';
+  };
   const toRawChapter = (d: Document, fallback: string): RawChapter => {
     const bodyText = d.body ? (d.body.textContent || '') : '';
     const title = (d.querySelector('h1,h2')?.textContent || d.querySelector('title')?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-    const paras = [...d.querySelectorAll('p,li')].map(el => (el.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const BLOCK = 'p,li,div,blockquote,h1,h2,h3,h4,h5,h6';
+    const paras = [...d.querySelectorAll(BLOCK)]
+      .filter(el => !el.querySelector(BLOCK))
+      .map(el => ownText(el).replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
     return { title: title || fallback, paragraphs: paras.length ? paras : (bodyText.trim() ? [bodyText.trim()] : []) };
   };
 
@@ -182,7 +216,7 @@ export async function extractEpub(f: File, onP: (i: number, n: number) => void, 
   }
   if (!out.trim()) throw new ExtractError('bad-epub');
   checkAbort(signal);
-  return { text: out, chapters: chapters.length >= 2 ? chapters : undefined };
+  return { text: out, chapters: chapters.length >= 2 ? chapters : undefined, metaTitle };
 }
 
 /** Render one PDF page to JPEG (~1800px long edge) for lazy OCR (plan.md 8.4). */
@@ -243,7 +277,7 @@ export async function fileToBook(file: File, userId: string, onP: (p: Progress) 
   if (ext === 'txt') { format = 'txt'; text = await extractTxt(file, signal); }
   else if (ext === 'pdf') { format = 'pdf'; const r = await extractPdf(file, (i, n) => onP({ stage: `Reading pages (${i} of ${n})`, ratio: 0.05 + 0.9 * i / n }), signal); text = r.text; pendingPages = r.pendingPages; rawChapters = r.chapters; }
   else if (ext === 'docx') { format = 'docx'; const r = await extractDocx(file, signal); text = r.text; rawChapters = r.chapters; }
-  else if (ext === 'epub') { format = 'epub'; const r = await extractEpub(file, (i, n) => onP({ stage: `Unpacking chapter ${i} of ${n}`, ratio: 0.05 + 0.9 * i / Math.max(1, n) }), signal); text = r.text; rawChapters = r.chapters; }
+  else if (ext === 'epub') { format = 'epub'; const r = await extractEpub(file, (i, n) => onP({ stage: `Unpacking chapter ${i} of ${n}`, ratio: 0.05 + 0.9 * i / Math.max(1, n) }), signal); text = r.text; rawChapters = r.chapters; if (r.metaTitle) base.title = r.metaTitle; }
   else if (ext === 'doc') throw new ExtractError('unsupported');
   else throw new ExtractError('unsupported');
   checkAbort(signal);

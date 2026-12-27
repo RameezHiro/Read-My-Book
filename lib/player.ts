@@ -22,7 +22,19 @@ export interface TtsResult { blob: Blob | null; status: number; message?: string
 
 /** Fetch (or reuse cached) Sarvam audio for one sentence. Replays are free (plan.md 10.1.6).
  *  Returns the HTTP status so the UI can explain caps/session expiry instead of failing silently. */
-export async function fetchTts(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<TtsResult> {
+const inflightTts = new Map<string, Promise<TtsResult>>();
+
+/** FUNC-006: concurrent requests for the same clip share one in-flight call. */
+export function fetchTts(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<TtsResult> {
+  const key = `${voice.id}|${lang}|${text}`;
+  const existing = inflightTts.get(key);
+  if (existing) return existing;
+  const p = fetchTtsInner(userId, text, voice, lang, demo).finally(() => { inflightTts.delete(key); });
+  inflightTts.set(key, p);
+  return p;
+}
+
+async function fetchTtsInner(userId: string, text: string, voice: VoicePreset, lang: string, demo = false): Promise<TtsResult> {
   const key = await cacheKey(text, voice.id, lang);
   const cached = await getAudio(key);
   if (cached) return { blob: cached, status: 200 };
@@ -94,8 +106,10 @@ export function browserPitch(preset: VoicePreset): number {
 export function speakSentence(opts: {
   blob: Blob | null; text: string; voice: VoicePreset; speed: number; lang: string;
   onEnd: () => void;
+  /** FUNC-016: engine failure must not count as heard — caller stops instead of advancing. */
+  onError?: () => void;
 }): SpeakHandle {
-  const { blob, text, voice, speed, lang, onEnd } = opts;
+  const { blob, text, voice, speed, lang, onEnd, onError } = opts;
   let stopped = false;
   let mode: 'audio' | 'basic' = blob ? 'audio' : 'basic';
   const finish = () => { if (!stopped) { stopped = true; onEnd(); } };
@@ -121,7 +135,7 @@ export function speakSentence(opts: {
       u.volume = playerVolume;
       u.rate = voice.rate * speed;
       u.onend = finish;
-      u.onerror = () => finish();
+      u.onerror = () => { if (stopped) return; if (onError) { stopped = true; onError(); } else finish(); };
       speechSynthesis.speak(u);
     };
     // Chrome/Edge often report zero voices until voiceschanged fires; speaking

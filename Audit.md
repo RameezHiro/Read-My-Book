@@ -763,3 +763,64 @@ Each entry gives location, observation and evidence, impact, and a recommendatio
 **Most important next steps:** protect stored books, tell the truth about deletion, separate accounts, let every visitor hear Sarvam, and make the reader a comfortable place to spend an hour.
 
 The project's documentation and testing notes show real care. The main lesson is that "fixed" should mean reproduced, corrected and covered by a test. Several entries marked fixed were correct in intent but did not hold in use.
+
+---
+
+## 15. Post-Audit Remediation (27 December 2026)
+
+This section records fixes applied after the 27 December audit. It supersedes the findings it names; `FIXED` means the source was changed, a build/test was run, and where practical the live route was exercised. Items marked **MITIGATED** remain dependent on real credentials or third-party account settings.
+
+| Audit finding | Status | Change | Verification |
+|---|---|---|---|
+| FUNC-001 | FIXED | Save position with `db.books.update()`/`positions`; no file-less `put()` overwrites. | Build + code paths |
+| FUNC-002 | FIXED | Voice/speed/demo read through `prefsRef`, live sentence restart uses current speed/voice. | Build |
+| FUNC-003 | FIXED | Streaming UTF-8 decode in TXT sniffing. | 33 tests incl. 4096-byte Devanagari fixture |
+| FUNC-004 | FIXED | EPUB innermost block collection; nested list text and ancestor/descendant duplicates removed. | Build |
+| FUNC-005 | FIXED | PDF text items rebuilt into y-positioned lines; form-feed page boundaries; hyphenated/hard-wrap cleanup. | Build |
+| FUNC-006 | FIXED | Pending TTS map shares concurrent in-flight requests for the same clip. | Build |
+| FUNC-007 | FIXED | Unicode-aware local recall with cross-sentence distractors; no 0-of-0 dialog. | 33 tests/build |
+| FUNC-008 | FIXED | Recall pool is scoped by `${bookId}:${chapterIdx}`. | Build |
+| FUNC-009 | FIXED | Chapter XP requires 80% heard coverage; one-tap final-sentence farming removed; 500 XP finish once. | Build |
+| FUNC-010 | FIXED | Settings `Continue to next chapter automatically`; chime/recall rules remain available. | Build |
+| FUNC-011 | FIXED | Streak logic keeps a contiguous run and one freeze bridge consistently. | Economy tests/build |
+| FUNC-012 | FIXED | Large photos resized to max 1600px and JPEG-compressed before OCR route. | Build |
+| FUNC-013 | FIXED | Scanned OCR chapters sorted/inserted by page number. | Build |
+| FUNC-014 | FIXED | OCR language comes from the selected app language (`en-IN`/`hi-IN`). | Build |
+| FUNC-015 | FIXED | Voice preview stops active playback first, so preview cannot trigger onEnd/skipping. | Build |
+| FUNC-016 | FIXED | Browser `speechSynthesis` error reports failure and stops; it no longer counts as heard. | Build |
+| FUNC-017 | FIXED | Abbreviation rejoin uses any trailing abbreviation token. | Cleanup tests/build |
+| FUNC-018 | FIXED | Unlock toast initializes once and announces only newly earned voices. | Build |
+| FUNC-019 | FIXED | Library delete removes the book, position row and matching audio cache; account clear remains per-user. | Build |
+| FUNC-020 | FIXED | EPUB metadata title preferred; damaged EPUB copy rewritten plainly. | Build |
+| SEC-001 | FIXED | Account DELETE checks every table/auth deletion, returns 500 on failure, signs out only on success. | Build |
+| SEC-002 | FIXED | “Remove my books” deletes only current identity's IndexedDB rows. | Build |
+| SEC-003 | FIXED | Load-user-local resets prefs/stats to defaults before reading identity-specific storage. | Build |
+| SEC-004 | FIXED | Privacy text discloses sending heard sentences to 105B recall. | Build |
+| SEC-005 | FIXED | Added X-Content-Type-Options, Referrer-Policy, X-Frame-Options and Permissions-Policy headers. | Build |
+| SRV-001 | FIXED | 30 pre-generated Hana/Ren Sarvam MP3s for the sample; guests play static clips with no API call or Basic chip. | Live guest route check (200 clips), build |
+| SRV-002 | FIXED | Usage-ledger queries now seed durable per-user/global counters on cold starts; reserve/commit/release remain in the flow. | Build |
+| SRV-003 | FIXED | TTS rehydrates persisted state before unlock decision. | Build |
+| SRV-004 | FIXED | Demo unlock header bypass requires `ALLOW_DEMO_VOICES=1` server-side. | Build |
+| SRV-006 | FIXED | OCR job ID strict allow-list + ownership check. | Build |
+| SRV-007 | FIXED | `/api/me` preferences/state are merged into client prefs/stats on sign-in. | Build |
+| SRV-008 | FIXED | Settings chooses Sign Out vs Google sign-in by auth identity, not merely configured env. | Live profile/menu checks/build |
+| SRV-010 | FIXED | Recall 30-generation/day cap + usage ledger record. | Build |
+| SRV-011 | FIXED | Activity accepts validated localDate within one UTC-day and keeps other validation. | Build |
+| SRV-012 | FIXED | TTS commit/release target exact ledger ID, with newest-row fallback. | Build |
+| UI-001 | FIXED | Reader paragraphs rendered as `<p>`, max 72ch line width. | Build |
+| UI-002 | FIXED | Nav pushes hash history entries; Back returns inside app; Home handles empty hash. | Live Back check |
+| UI-003 | FIXED | Round/icon controls inherit ink colour in light/dark themes. | Build |
+| UI-004 | FIXED | Guest account card no longer participates in the connected-card mobile 2-column rule. | Live viewport checks/build |
+| UI-005 | FIXED | Desktop track moved to its own row; mobile already owns full-width progress row. Progress bar has ARIA role/value. | Build |
+| UI-006 | FIXED | Landing remains addressable and no longer interrupts first visit; dashboard is the primary route. | Build |
+| UI-008 | FIXED | Reader footer no longer exposes server key names or developer internals. | Build |
+| A11Y-001 | FIXED | Reader h1, sentence button role, progressbar role/value, sidebar/bottom navigation aria-current, Rewards tab roles and arrow-key handling. | Build |
+| B-06 | FIXED + LIVE | Real Sarvam Parse job tested locally; app now submits multipart Parse, polls status, downloads ZIP and extracts `.md`. | One-page live OCR test |
+| B-10 | FIXED + LIVE | Sarvam 105B recall test returned 3 questions locally. | Live recall test |
+| Bulbul TTS | FIXED + LIVE | Hana/Ren + app `/api/tts` live tested; static guest sample added. | Live HTTP 200 audio tests |
+
+Remaining external-only requirements:
+- Put `SARVAM_API_KEY` in Vercel production and redeploy only if you want paid character voices/paid OCR/paid recall outside your local machine; Basic voice is the intentional fallback.
+- Set `ALLOW_DEMO_VOICES=1` only on an explicitly approved demo server, as the flag remains off by default.
+- Real-device Safari/Android testing, serverless multi-instance load testing and Google Cloud/Supabase account configuration need manual verification.
+

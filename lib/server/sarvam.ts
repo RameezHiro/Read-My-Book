@@ -67,12 +67,12 @@ Passage sentences (indexed):\n${sentences.map((s, i) => `[${i}] ${s}`).join('\n'
  * `/document-ai/job/v1` + `/document-ai/parse` JSON shapes both 404; the correct
  * surface is `/doc-ai/v1/job/parse` → `/doc-ai/v1/job/<id>/status` → download-url.
  */
-export async function ocrSubmit(imageBase64: string, mime: string): Promise<string> {
+export async function ocrSubmit(imageBase64: string, mime: string, language = 'en-IN'): Promise<string> {
   const form = new FormData();
   const bytes = Buffer.from(imageBase64, 'base64');
   const isJpeg = /jpe?g/i.test(mime || '');
   form.append('file', new Blob([bytes], { type: isJpeg ? 'image/jpeg' : 'image/png' }), isJpeg ? 'page.jpg' : 'page.png');
-  form.append('language', 'en-IN');
+  form.append('language', language === 'hi-IN' ? 'hi-IN' : 'en-IN');
   form.append('output_format', 'md');
   const r = await fetch('https://api.sarvam.ai/doc-ai/v1/job/parse', {
     method: 'POST', headers: { 'api-subscription-key': KEY() }, body: form,

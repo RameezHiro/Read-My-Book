@@ -24,7 +24,14 @@ export async function POST(req: Request) {
       return Response.json({ code: 'TOO_LONG', message: 'Invalid dailyGoalMin.' }, { status: 400 });
     const seconds = Math.min(3600, Math.max(0, Number(body.seconds) || 0));
     const sectionId = typeof body.sectionId === 'string' ? body.sectionId.slice(0, 120) : '';
-    const today = new Date().toISOString().slice(0, 10);
+    // SRV-011: trust the client's local date when it is a real YYYY-MM-DD within
+    // a day of the server day (timezones), else fall back to server UTC day.
+    const serverDay = new Date().toISOString().slice(0, 10);
+    let today = serverDay;
+    if (typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)) {
+      const diff = Math.abs(new Date(body.localDate + 'T00:00:00Z').getTime() - new Date(serverDay + 'T00:00:00Z').getTime()) / 864e5;
+      if (Number.isFinite(diff) && diff <= 1) today = body.localDate;
+    }
     await loadPersistedState(user.id); // B-02: rehydrate from Supabase when configured
     const s = stateFor(user.id);
     if (body.dailyGoalMin) s.goalMin = body.dailyGoalMin;

@@ -41,8 +41,8 @@ function HeroCharacterArt({ voiceId, className = '' }: { voiceId: string; classN
   );
 }
 
-interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; nightDates?: Record<string, 1>; }
-const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {}, nightDates: {} });
+interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; nightDates?: Record<string, 1>; finishedBooks?: Record<string, 1>; goalXpDays?: Record<string, 1>; }
+const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {}, nightDates: {}, finishedBooks: {}, goalXpDays: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => fmtDate(new Date());
 const fmtTime = (s: number) => { s = Math.round(Math.max(0, s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -71,12 +71,15 @@ function longestStreak(days: Record<string, number>, goalMin = 5) {
   return best;
 }
 function currentStreak(days: Record<string, number>, goalMin = 5) {
+  // FUNC-011: today may still be pending; one missed day after a run bridges
+  // (freeze) instead of resetting the streak to 0.
   const qualifies = (d: Date) => (days[fmtDate(d)] || 0) >= goalMin;
-  let n = 0; const d = new Date(); if (!qualifies(d)) d.setDate(d.getDate() - 1);
-  let freezeUsed = false;
-  while (true) {
-    if (qualifies(d)) n++;
-    else if (!freezeUsed && n > 0) { freezeUsed = true; }
+  let n = 0; let started = false; let freezeUsed = false;
+  const d = new Date();
+  for (let guard = 0; guard < 3660; guard++) {
+    if (qualifies(d)) { n++; started = true; }
+    else if (!started) { /* today not yet at goal — keep looking back */ }
+    else if (!freezeUsed) { freezeUsed = true; }
     else break;
     d.setDate(d.getDate() - 1);
   }
@@ -94,12 +97,13 @@ export default function Page() {
   const prefsRef = useRef(prefs); prefsRef.current = prefs; // stable read inside player callbacks
   const userIdRef = useRef('guest'); // B-09: per-user storage keys follow the signed-in user
   const [stats, setStats] = useState<Stats>(emptyStats);
+  const statsRef = useRef(stats); statsRef.current = stats; // ARCH-002: compute outside updaters from the live value
   const [toast, setToast] = useState('');
   const [uploadState, setUploadState] = useState<{ text: string; ratio: number } | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [allowance, setAllowance] = useState<string>('about 9 minutes of character voice');
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [recallQs, setRecallQs] = useState<{ q: string; options: string[]; answer: string; sentence?: string }[] | null>(null);
+  const [recallQs, setRecallQs] = useState<{ q: string; options: string[]; answer: string; sentence?: string; explanation?: string; sourceIndex?: number }[] | null>(null);
   const [recallIdx, setRecallIdx] = useState(0);
   const [recallScore, setRecallScore] = useState(0);
   const [ocrBusy, setOcrBusy] = useState<number | null>(null);
@@ -144,6 +148,7 @@ export default function Page() {
   const tokenRef = useRef(0);
   const secAccRef = useRef(0);
   const heardSessionRef = useRef<Set<string>>(new Set());
+  const heardByChapterRef = useRef<Map<string, Set<string>>>(new Map()); // FUNC-008: recall heard text scoped per book+chapter
   const toastT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const uploadAbortRef = useRef<AbortController | null>(null); // F-08: cancel extraction
@@ -214,7 +219,7 @@ export default function Page() {
   const applyPrefs = (patch: Partial<Prefs>) => {
     const np: Prefs = { ...prefs, ...patch, onboardingDone: true };
     persistPrefs(np);
-    void api('/api/me', { method: 'PATCH', body: JSON.stringify({ language: np.language, voice_id: np.voice, speed: np.speed, daily_goal_min: np.dailyGoalMin, recall_on: np.recallOn }) }).catch(() => {});
+    void api('/api/me', { method: 'PATCH', body: JSON.stringify({ language: np.language, voice_id: np.voice, speed: np.speed, daily_goal_min: np.dailyGoalMin, recall_on: np.recallOn, continuous: np.continuous }) }).catch(() => {});
   };
 
   const unlocked = useCallback((vId: string) => {
@@ -332,6 +337,23 @@ export default function Page() {
         const r = await api('/api/me'); const d = await r.json();
         if (d.allowance) setAllowance(`about ${d.allowance.remainingMinutes} minutes of character voice left today`);
         if (d.user?.id && d.user.id !== 'guest') setUserId(d.user.id);
+        // SRV-007: sync durable preferences/progress instead of ignoring server data.
+        const pr = d.preferences?.preferences;
+        if (pr) applyPrefs({
+          language: pr.language === 'hi-IN' ? 'hi-IN' : 'en-IN',
+          voice: typeof pr.voice_id === 'string' ? pr.voice_id : prefsRef.current.voice,
+          speed: typeof pr.speed === 'number' ? pr.speed : prefsRef.current.speed,
+          dailyGoalMin: typeof pr.daily_goal_min === 'number' ? pr.daily_goal_min : prefsRef.current.dailyGoalMin,
+          recallOn: typeof pr.recall_on === 'boolean' ? pr.recall_on : prefsRef.current.recallOn,
+        });
+        if (d.state) {
+          setStats(prev => ({
+            ...prev,
+            totalMinutes: Math.max(prev.totalMinutes, Number(d.state.totalMinutes || 0)),
+            recallCorrect: Math.max(prev.recallCorrect, Number(d.state.recallCorrect || 0)),
+            days: { ...d.state.days, ...prev.days },
+          }));
+        }
       } catch {}
     })();
     let warm: (() => void) | null = null;
@@ -377,8 +399,11 @@ export default function Page() {
   // Unlock moment: toast at the next pause (design.md 4/14), tap to preview.
   useEffect(() => {
     const now = new Set(VOICES.filter(v => unlocked(v.id)).map(v => v.id));
-    const prev = prevUnlockedRef.current; prevUnlockedRef.current = now;
-    if (!prev) return;
+    const prev = prevUnlockedRef.current;
+    // FUNC-018: initialize from the first settled state; only queue voices unlocked
+    // after this session, and never announce existing earned voices on every load.
+    if (!prev) { prevUnlockedRef.current = now; return; }
+    prevUnlockedRef.current = now;
     const fresh = VOICES.find(v => now.has(v.id) && !prev.has(v.id));
     if (fresh && !playing) setUnlockToast(fresh.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -457,51 +482,89 @@ export default function Page() {
     speakStartRef.current = Date.now(); // E-01: credit real playback time, not char estimate
     handleRef.current = speakSentence({
       blob, text: sent.text, voice, speed: prefsRef.current.speed, lang: sent.lang,
+      onError: () => {
+        if (token !== tokenRef.current) return;
+        handleRef.current = null; setPlaying(false); setPreparing(false); setFailedSent(si);
+        showToast("Couldn't voice this sentence. Tap it to retry.", 'error');
+      },
       onEnd: () => {
         if (token !== tokenRef.current) return;
         handleRef.current = null;
         const estSec = sent.text.length / DUR_HINT * 60 / (prefsRef.current.speed || 1);
         const playedSec = Math.min(Math.max(0, (Date.now() - speakStartRef.current) / 1000), estSec * 1.6 + 3);
-        markHeard(sent.text, playedSec);
+        markHeard(sent.text, playedSec, book.id, ci);
         setStats(prev => { const ns = { ...prev, totalSentences: prev.totalSentences + 1 }; persistStats(ns); return ns; });
         const next = si + 1;
-        if (next >= sents.length) { setPlaying(false); setSentIdx(next); finishChapter(book, ci); void savePos(book, ci, next); }
+        if (next >= sents.length) {
+          if (prefsRef.current.continuous && ci + 1 < book.chapters.length) { void playFrom(book, ci + 1, 0); }
+          else { setPlaying(false); setSentIdx(next); finishChapter(book, ci); void savePos(book, ci, next); }
+        }
         else void playFrom(book, ci, next);
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefs.voice, prefs.speed, userId, stop, savePos]);
 
-  const markHeard = (text: string, playedSec?: number) => {
-    const key = `${today()}:${text.slice(0, 80)}`;
-    setStats(prev => {
-      if (prev.heard[key]) return prev;
-      const ns = { ...prev, heard: { ...prev.heard, [key]: 1 as const } };
+  const markHeard = (text: string, playedSec?: number, bookId?: string, chapterIdx?: number) => {
+    const prev = statsRef.current;
+    const day = today();
+    const key = `${day}:${text.slice(0, 80)}`;
+    if (prev.heard[key]) return;
+    // PERF-002: keep only today's heard keys (unbounded history bloated stats).
+    const heardToday: Stats['heard'] = {};
+    for (const k of Object.keys(prev.heard)) if (k.startsWith(day + ':')) heardToday[k] = 1;
+    heardToday[key] = 1;
+    const ns: Stats = { ...prev, heard: heardToday };
+    // Design §13: muted playback earns no minutes/XP.
+    const muted = (prefsRef.current.volume ?? 1) <= 0;
+    if (!muted) {
       // E-01: real seconds actually played (falls back to char estimate if absent).
       secAccRef.current += playedSec != null ? playedSec : Math.round(text.length / DUR_HINT * 60);
       if (secAccRef.current >= 60) {
         const mins = Math.floor(secAccRef.current / 60); secAccRef.current %= 60;
-        ns.totalMinutes = prev.totalMinutes + mins; ns.xp = prev.xp + mins * 10;
-        ns.days = { ...prev.days, [today()]: (prev.days[today()] || 0) + mins };
-        void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: mins * 60, sectionId: sectionHash(text), dailyGoalMin: prefsRef.current.dailyGoalMin }) }).catch(() => {});
+        // Design §13: 120 credited minutes per day cap.
+        const prevDayMins = prev.days[day] || 0;
+        const credited = Math.max(0, Math.min(mins, 120 - prevDayMins));
+        const newDayMins = prevDayMins + credited;
+        ns.totalMinutes = prev.totalMinutes + credited;
+        ns.days = { ...prev.days, [day]: newDayMins };
+        ns.xp = prev.xp + credited * 10;
+        // Design §13: +50 XP the first time the daily goal is met.
+        const goal = prefsRef.current.dailyGoalMin;
+        const goalXpDays = { ...(prev.goalXpDays || {}) };
+        if (prevDayMins < goal && newDayMins >= goal && !goalXpDays[day]) { goalXpDays[day] = 1 as const; ns.xp += 50; }
+        ns.goalXpDays = goalXpDays;
+        if (credited > 0) void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: credited * 60, sectionId: sectionHash(text), dailyGoalMin: goal, localDate: day }) }).catch(() => {});
       }
-      persistStats(ns); return ns;
-    });
+    }
+    persistStats(ns);
     heardSessionRef.current.add(text);
+    if (bookId != null && chapterIdx != null) {
+      const hk = `${bookId}:${chapterIdx}`;
+      const set = heardByChapterRef.current.get(hk) || new Set<string>();
+      set.add(text);
+      heardByChapterRef.current.set(hk, set);
+    }
   };
 
   const finishChapter = (book: Book, ci: number) => {
-    // E-03: +100 XP once per chapter per book — replays don't farm XP.
+    // FUNC-009: chapter/book XP requires actually hearing most of the chapter —
+    // tapping the last sentence alone earns nothing.
+    const prev = statsRef.current;
+    const sents = book.chapters[ci]?.sentences || [];
+    const heardHere = heardByChapterRef.current.get(`${book.id}:${ci}`) || new Set<string>();
+    const heardCount = sents.filter(s => heardHere.has(s.text) || Object.keys(prev.heard).some(k => k.endsWith(':' + s.text.slice(0, 80)))).length;
+    const coverage = sents.length ? heardCount / sents.length : 0;
     const xpKey = `${book.id}:${ci}`;
-    let firstTime = false;
-    setStats(prev => {
-      const chapterXp = { ...(prev.chapterXp || {}) };
-      firstTime = !chapterXp[xpKey];
-      if (firstTime) chapterXp[xpKey] = 1 as const;
-      const ns = { ...prev, chapterXp, xp: prev.xp + (firstTime ? 100 : 0), finished: prev.finished || ci >= book.chapters.length - 1 };
-      persistStats(ns); return ns;
-    });
-    showToast(`Chapter finished${firstTime ? ' · +100 XP' : ''}${prefsRef.current.recallOn ? ' — try the Recall check!' : ''}`);
+    const chapterXp = { ...(prev.chapterXp || {}) };
+    let bonus = 0;
+    if (coverage >= 0.8 && !chapterXp[xpKey]) { chapterXp[xpKey] = 1 as const; bonus += 100; }
+    const isLast = ci >= book.chapters.length - 1;
+    const finishedBooks = { ...(prev.finishedBooks || {}) };
+    if (isLast && coverage >= 0.8 && !finishedBooks[book.id]) { finishedBooks[book.id] = 1 as const; bonus += 500; }
+    const ns: Stats = { ...prev, chapterXp, finishedBooks, xp: prev.xp + bonus, finished: prev.finished || (isLast && coverage >= 0.8) };
+    persistStats(ns);
+    showToast(`Chapter finished${bonus ? ` · +${bonus} XP` : ''}${prefsRef.current.recallOn ? ' — try the Recall check!' : ''}`);
     if (prefsRef.current.recallOn) setTimeout(() => void openRecallFor(book, ci), 800);
   };
 
@@ -587,28 +650,36 @@ export default function Page() {
 
   /* ---------- recall (Sarvam 105B when configured, local cloze otherwise) ---------- */
   const makeLocalRecall = (sents: string[]) => {
-    const pool = sents.filter(s => s.split(/\s+/).length >= 10);
+    // FUNC-007: Unicode-aware words (Hindi works), distractors drawn from other
+    // heard sentences (not visible in the question itself).
+    const wordsOf = (s: string) => (s.match(/[\p{L}][\p{L}\p{M}'-]*/gu) || []).filter(w => [...w].length >= 5);
+    const pool = sents.filter(s => wordsOf(s).length >= 8);
     const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, 3);
+    const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return picked.map(sent => {
-      const words = sent.replace(/[^\w\s]/g, '').split(/\s+/).filter(w => w.length >= 6).sort((a, b) => b.length - a.length);
-      const answer = words[0] || 'story';
-      const distractors = words.filter(w => w !== answer).slice(0, 3);
+      const words = [...new Set(wordsOf(sent))].sort((a, b) => [...b].length - [...a].length);
+      const answer = words[0];
+      if (!answer) return null;
+      const others = [...new Set(sents.flatMap(wordsOf))].filter(w => w !== answer && !words.includes(w));
+      const distractors = others.sort(() => Math.random() - 0.5).slice(0, 3);
       while (distractors.length < 3) distractors.push(['window', 'morning', 'garden', 'journey'][distractors.length]);
-      return { q: sent.replace(new RegExp('\\b' + answer + '\\b', 'i'), '_____'), options: [answer, ...distractors].sort(() => Math.random() - 0.5), answer, sentence: sent };
-    });
+      return { q: sent.replace(new RegExp(escapeRe(answer), 'i'), '_____'), options: [answer, ...distractors].sort(() => Math.random() - 0.5), answer, sentence: sent };
+    }).filter((q): q is NonNullable<typeof q> => !!q);
   };
   // E-07: explicit book/chapter args (no stale state closures) + E-03 gate:
   // recall only opens for sentences actually heard this session.
   const openRecallFor = async (book: Book, ci: number) => {
-    const heard = [...heardSessionRef.current].slice(-40);
+    // FUNC-008: only sentences heard in *this* book+chapter feed recall.
+    const heard = [...(heardByChapterRef.current.get(`${book.id}:${ci}`) || [])].slice(-40);
     if (!heard.length) { showToast('Listen to a few sentences first — then check what you remember.'); return; }
-    const sents = (book.chapters[ci]?.sentences || []).map(s => s.text);
     let qs: typeof recallQs = null;
     try {
       const r = await api('/api/recall', { method: 'POST', body: JSON.stringify({ sentences: heard }) });
       if (r.ok) qs = (await r.json()).questions;
     } catch {}
-    setRecallQs(qs && qs.length ? qs : makeLocalRecall(heard.length ? heard : sents));
+    const finalQs = qs && qs.length ? qs : makeLocalRecall(heard);
+    if (!finalQs.length) { showToast('Not enough heard yet for a recall check — listen a little more.'); return; }
+    setRecallQs(finalQs);
     setRecallIdx(0); setRecallScore(0);
   };
   const openRecall = async () => {
@@ -619,7 +690,7 @@ export default function Page() {
     const correct = opt === qAnswer;
     if (correct) {
       setRecallScore(s => s + 1);
-      setStats(prev => { const ns = { ...prev, recallCorrect: prev.recallCorrect + 1, xp: prev.xp + 20 }; persistStats(ns); return ns; });
+      persistStats({ ...statsRef.current, recallCorrect: statsRef.current.recallCorrect + 1, xp: statsRef.current.xp + 20 });
       void api('/api/activity', { method: 'POST', body: JSON.stringify({ seconds: 0, sectionId: `recall-${Date.now()}`, recallCorrect: 1 }) }).catch(() => {});
     }
     setTimeout(() => setRecallIdx(i => i + 1), 900);
@@ -669,7 +740,7 @@ export default function Page() {
         setUploadError('Your device is out of space. Delete a book to add this one.');
       } else if (e instanceof ExtractError) {
         setUploadError(e.code === 'password' ? 'This PDF is password protected. Upload an unlocked copy.'
-          : e.code === 'bad-epub' ? "This book is copy protected, so we can't read it."
+          : e.code === 'bad-epub' ? "This EPUB file looks damaged or incomplete — try another copy."
           : e.code === 'unsupported' ? "This file type isn't supported. Use TXT, PDF, EPUB, DOCX or JPG."
           : "We couldn't find text here. Scan this page to read it?");
       } else { console.error(e); setUploadError('Couldn’t read that file. Try another copy, or a TXT export.'); }
@@ -706,10 +777,20 @@ export default function Page() {
     if (!current?.file) { showToast('Original file is not on this device for this book.'); return; }
     setOcrBusy(pageNum);
     try {
-      const imgBlob = current.format === 'image' ? current.file : await renderPdfPageJpeg(current.file, pageNum);
+      let imgBlob = current.format === 'image' ? current.file : await renderPdfPageJpeg(current.file, pageNum);
+      // FUNC-012: photos are resized/compressed before upload so the 6 MB route
+      // limit and host body limit are not hit by an original 10 MB camera image.
+      if (imgBlob && imgBlob.size > 3 * 1024 * 1024) {
+        const bmp = await createImageBitmap(imgBlob);
+        const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement('canvas'); canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+        const ctx = canvas.getContext('2d'); if (ctx) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height); }
+        bmp.close();
+        imgBlob = await new Promise<Blob>(res => canvas.toBlob(b => res(b || imgBlob!), 'image/jpeg', 0.82));
+      }
       const buf = new Uint8Array(await imgBlob.arrayBuffer());
       let binary = ''; for (let i = 0; i < buf.length; i += 0x8000) binary += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-      const r = await api('/api/ocr', { method: 'POST', body: JSON.stringify({ imageBase64: btoa(binary), mime: imgBlob.type || 'image/jpeg' }) });
+      const r = await api('/api/ocr', { method: 'POST', body: JSON.stringify({ imageBase64: btoa(binary), mime: imgBlob.type || 'image/jpeg', language: prefsRef.current.language }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.message || 'OCR unavailable');
       let text: string | undefined;
@@ -724,7 +805,9 @@ export default function Page() {
       book.ocrText = { ...(book.ocrText || {}), [pageNum]: text };
       book.pendingPages = (book.pendingPages || []).filter(p => p !== pageNum);
       const sents = splitSentences(cleanText(text));
-      book.chapters = [...book.chapters, { id: uid(), title: `Scanned page ${pageNum}`, order: book.chapters.length, sentences: sents }];
+      // FUNC-013: insert scanned chapters by document page number, not append order.
+      const scanned = { id: uid(), title: `Scanned page ${pageNum}`, order: pageNum - 1, sentences: sents };
+      book.chapters = [...book.chapters.filter(c => c.title !== `Scanned page ${pageNum}`), scanned].sort((a, b) => a.order - b.order);
       setCurrent(book);
       if (book.id !== 'sample') await db.books.update(book.id, { chapters: book.chapters, pendingPages: book.pendingPages, ocrText: book.ocrText });
       setBooks(prev => prev.map(b => (b.id === book.id ? book : b)));
@@ -746,6 +829,9 @@ export default function Page() {
 
   const previewVoice = (vId: string, select = true) => {
     if (!unlocked(vId)) { showToast(`Locked — ${voiceById(vId).short}: ${unlockLabel(vId)}.`); return; }
+    // FUNC-015: stop book playback first — cancelling its utterance would
+    // otherwise fire onEnd and skip ahead to the next sentence.
+    if (handleRef.current) { handleRef.current.stop(); handleRef.current = null; setPlaying(false); setPreparing(false); }
     if (select) persistPrefs({ ...prefs, voice: vId });
     const v = voiceById(vId);
     if ('speechSynthesis' in window) {
@@ -816,7 +902,7 @@ export default function Page() {
         </div>
         <nav>
           {([['home', 'home', 'Home'], ['library', 'book', 'My Library'], ['achievements', 'trophy', 'Achievements'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
-            <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} onClick={() => show(v)}><Icon name={icon} size={18} /> {label}{v === 'library' && <span className="count">{books.length}</span>}</button>
+            <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} aria-current={view === v ? 'page' : undefined} onClick={() => show(v)}><Icon name={icon} size={18} /> {label}{v === 'library' && <span className="count">{books.length}</span>}</button>
           ))}
         </nav>
         <div className="side-art" aria-hidden="true"><p>“In every story, she found a little piece of herself.”</p></div>
@@ -1011,7 +1097,7 @@ export default function Page() {
                   ) : deletingId === b.id ? (
                     <div className="actions">
                       <span>Delete this book from this device?</span>
-                      <button className="btn danger-ghost small" autoFocus onClick={async () => { await db.books.delete(b.id); setBooks(books.filter(x => x.id !== b.id)); if (current?.id === b.id) setCurrent(null); setDeletingId(null); }}>Delete</button>
+                      <button className="btn danger-ghost small" autoFocus onClick={async () => { await db.books.delete(b.id); await db.positions.delete(b.id); await db.audioCache.where('key').startsWith(b.fileHash).delete(); setBooks(books.filter(x => x.id !== b.id)); if (current?.id === b.id) setCurrent(null); setDeletingId(null); }}>Delete</button>
                       <button className="btn secondary small" onClick={() => setDeletingId(null)}>Cancel</button>
                     </div>
                   ) : <>
@@ -1038,17 +1124,17 @@ export default function Page() {
 
         {view === 'rewards' && <>
           <h1 className="page-title">Rewards</h1>
-          <div className="rewards-tabs" role="tablist" aria-label="Rewards and achievements">
+          <div className="rewards-tabs" role="tablist" aria-label="Rewards and achievements" onKeyDown={e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); setRewardsTab(t => t === 'rewards' ? 'achievements' : 'rewards'); } }}>
             <button role="tab" aria-selected={rewardsTab === 'rewards'} className={rewardsTab === 'rewards' ? 'active' : ''} onClick={() => setRewardsTab('rewards')}>Rewards</button>
             <button role="tab" aria-selected={rewardsTab === 'achievements'} className={rewardsTab === 'achievements' ? 'active' : ''} onClick={() => setRewardsTab('achievements')}>Achievements</button>
           </div>
           {rewardsTab === 'achievements' ? (
-            <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
+            <div className="ach-grid" role="tabpanel" aria-label="Achievements">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
               <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
               <p className="muted">{got ? 'Earned' : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
             </div>
           ) : (
-          <div className="card">
+          <div className="card" role="tabpanel" aria-label="Rewards">
             <p><strong>{stats.xp} XP</strong> · {Math.floor(stats.totalMinutes)} minutes listened · {stats.recallCorrect} recall answers correct</p>
             {VOICES.map(v => <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--rule)' }}>
               <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
@@ -1094,8 +1180,9 @@ export default function Page() {
             </div>
             <label className="check"><input type="checkbox" checked={prefs.reduceMotion} onChange={e => applyPrefs({ reduceMotion: e.target.checked })} /> Reduce motion</label>
             <label className="check"><input type="checkbox" checked={prefs.recallOn} onChange={e => applyPrefs({ recallOn: e.target.checked })} /> Recall check after a session</label>
+            <label className="check"><input type="checkbox" checked={prefs.continuous} onChange={e => applyPrefs({ continuous: e.target.checked })} /> Continue to next chapter automatically</label>
             <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
-            <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, and scanned pages you open are sent to Sarvam to read the text.</p>
+            <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, scanned pages you open are sent to Sarvam to read the text, and a few heard sentences may be sent to Sarvam 105B to create recall questions.</p>
             {authIdentityState
               ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: signOutAccount })}>Sign out</button>
               : <GoogleSignInButton onClick={googleSignIn} />}
@@ -1117,7 +1204,7 @@ export default function Page() {
         {view === 'reader' && current && <>
           <div className="reader-top">
             <button className="btn secondary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); show('library' as View); }}><Icon name="book" size={14} /> Library</button>
-            <div className="reader-title"><strong>{current.title}</strong><span className="muted">{current.format.toUpperCase()} · {current.chapters.length} chapter(s) · ~{Math.max(1, Math.round(current.chapters.flatMap(c => c.sentences).reduce((a, s) => a + s.text.length, 0) / DUR_HINT))} min listening</span></div>
+            <div className="reader-title"><h1 className="reader-h1">{current.title}</h1><span className="muted">{current.format.toUpperCase()} · {current.chapters.length} chapter(s) · ~{Math.max(1, Math.round(current.chapters.flatMap(c => c.sentences).reduce((a, s) => a + s.text.length, 0) / DUR_HINT))} min listening</span></div>
             <select aria-label="Chapter" value={chapterIdx} onChange={e => { const ci = +e.target.value; stop(); setHasStarted(false); userScrolledRef.current = false; setUserScrolled(false); setChapterIdx(ci); setSentIdx(0); void savePos(current, ci, 0); }}>
               {current.chapters.map((c, i) => <option key={c.id} value={i}>{c.title}</option>)}
             </select>
@@ -1135,12 +1222,21 @@ export default function Page() {
           <div className="reader-layout">
             <article className="reader-body card">
               <div className={`reader-text hl-${prefs.highlight}`}>
-                {sentences.map((s, i) => (
-                  <span key={s.id} tabIndex={i === sentIdx ? 0 : -1} aria-current={hasStarted && sentIdx === i ? 'true' : undefined} className={`sent ${hasStarted && sentIdx === i ? 'current' : ''} ${failedSent === i ? 'failed' : ''} ${preparing && playing && sentIdx === i ? 'loading' : ''}`}
-                    ref={el => { if (playing && !userScrolledRef.current && sentIdx === i && el) el.scrollIntoView({ block: 'center', behavior: prefs.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}
-                    onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); }}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); } }}>{s.text} </span>
-                ))}
+                {(() => {
+                  // UI-001: group sentences into paragraphs (para flag; older books = one block).
+                  const paras: { i: number; s: (typeof sentences)[number] }[][] = [];
+                  sentences.forEach((s, i) => { if (s.para || !paras.length) paras.push([]); paras[paras.length - 1].push({ i, s }); });
+                  return paras.map((group, gi) => (
+                    <p key={gi} className="reader-para">
+                      {group.map(({ i, s }) => (
+                        <span key={s.id} role="button" aria-label={`Sentence ${i + 1}`} tabIndex={i === sentIdx ? 0 : -1} aria-current={hasStarted && sentIdx === i ? 'true' : undefined} className={`sent ${hasStarted && sentIdx === i ? 'current' : ''} ${failedSent === i ? 'failed' : ''} ${preparing && playing && sentIdx === i ? 'loading' : ''}`}
+                          ref={el => { if (playing && !userScrolledRef.current && sentIdx === i && el) el.scrollIntoView({ block: 'center', behavior: prefs.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}
+                          onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); }}
+                          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); } }}>{s.text} </span>
+                      ))}
+                    </p>
+                  ));
+                })()}
                 {!sentences.length && <p className="muted">No text yet — if this is a scan, use “Read scanned page” above.</p>}
               </div>
             </article>
@@ -1151,7 +1247,7 @@ export default function Page() {
             <button className="round" aria-label="Previous sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1)); }}><Icon name="skipBack" size={19} /></button>
             <button className={`round play big ${preparing ? 'preparing' : ''}`} aria-busy={preparing || undefined} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
             <button className="round" aria-label="Next sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1)); }}><Icon name="skipFwd" size={19} /></button>
-            <div className="track grow"><span style={{ width: `${sentences.length ? sentIdx / sentences.length * 100 : 0}%` }} /></div>
+            <div className="track grow" role="progressbar" aria-label="Reading progress" aria-valuemin={0} aria-valuemax={sentences.length || 0} aria-valuenow={Math.min(sentIdx, sentences.length)}><span style={{ width: `${sentences.length ? sentIdx / sentences.length * 100 : 0}%` }} /></div>
             <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} min left</span>
             {voiceMode === 'basic' && <span className="basic-chip" title="Browser voice — free and unlimited">Basic voice</span>}
             <label className="p-optional">Speed <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
@@ -1164,7 +1260,7 @@ export default function Page() {
             <button className="btn primary small p-optional" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>Done for today</button>
             <button className="btn secondary small p-toggle" aria-expanded={playerExpanded} onClick={() => setPlayerExpanded(v => !v)}>{playerExpanded ? 'Less controls' : 'More controls'}</button>
           </div>
-          <p className="fine">Basic voice (browser) is free and unlimited and is labelled as such above. When SARVAM_API_KEY is set on the server, playback uses Sarvam Bulbul per-sentence — pay only for what is heard, replays are cached free. Keys: Space play/pause, ←/→ sentence, F full screen.</p>
+          <p className="fine">Character voices play here when available; otherwise your browser’s voice plays free and unlimited, labelled “Basic voice” above. Sentences are voiced one at a time — replays are cached free. Keys: Space play/pause, ←/→ sentence, F full screen.</p>
         </>}
         {view !== 'home' && view !== 'library' && view !== 'landing' && previewJsx}
       </main>
@@ -1173,7 +1269,7 @@ export default function Page() {
 
       <nav className="bottom-nav" aria-label="Mobile">
         {([['home', 'home', 'Home'], ['library', 'book', 'Library'], ['achievements', 'trophy', 'Achievements'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
-          <button key={v} className={view === v ? 'active' : ''} onClick={() => show(v)}><Icon name={icon} size={20} /><span>{label}</span></button>
+          <button key={v} className={view === v ? 'active' : ''} aria-current={view === v ? 'page' : undefined} onClick={() => show(v)}><Icon name={icon} size={20} /><span>{label}</span></button>
         ))}
       </nav>
 
@@ -1213,6 +1309,7 @@ export default function Page() {
               const cls = picked ? (o === recallQs[recallIdx].answer ? 'opt right' : o === picked ? 'opt wrong' : 'opt') : 'opt';
               return <button key={o} className={cls} disabled={!!picked} onClick={() => { (recallQs[recallIdx] as any)._picked = o; setRecallQs([...recallQs]); answerRecall(o, recallQs[recallIdx].answer); }}>{o}</button>;
             })}
+            {!!(recallQs[recallIdx] as any)._picked && recallQs[recallIdx].explanation && <p className="muted">{recallQs[recallIdx].explanation}</p>}
           </> : <>
             <p><strong>{recallScore} of {recallQs.length} correct.</strong> Hearing that part again is free (cached).</p>
           </>}

@@ -50,7 +50,9 @@ export function splitSentences(text: string): Sentence[] {
   const rejoined: string[] = [];
   for (const part of parts) {
     const prev = rejoined[rejoined.length - 1];
-    if (prev && prev.split(/\s+/).length <= 2 && ABBREV.test(trailingWord(prev))) rejoined[rejoined.length - 1] += ' ' + part;
+    // FUNC-017: join whenever the previous fragment *ends* with an abbreviation
+    // token ("He met Dr." + "Smith…"), whatever its word count.
+    if (prev && ABBREV.test(trailingWord(prev))) rejoined[rejoined.length - 1] += ' ' + part;
     else rejoined.push(part);
   }
 
@@ -70,7 +72,8 @@ export function splitSentences(text: string): Sentence[] {
     if (out.length && p.length < 30 && !/[.!?।]["”)]?$/.test(p)) out[out.length - 1] += ' ' + p;
     else if (p) out.push(p);
   }
-  return out.map(text => ({ id: uid(), text, lang: detectLang(text), chars: text.length }));
+  // UI-001: first sentence of each block starts a paragraph in the reader.
+  return out.map((text, i) => ({ id: uid(), text, lang: detectLang(text), chars: text.length, ...(i === 0 ? { para: true } : {}) }));
 }
 
 export function toChapters(text: string): Chapter[] {
