@@ -844,7 +844,7 @@ export default function Page() {
               </div>
               <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
             </div>
-            <HeroCharacterArt voiceId={prefs.voice} />
+            <HeroCharacterArt voiceId={prefs.voice} className="hero-bg" />
           </div>
 
           <div className="grid-2">
