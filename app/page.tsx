@@ -680,7 +680,7 @@ export default function Page() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.message || 'OCR unavailable');
       let text: string | undefined;
-      for (let i = 0; i < 12 && !text; i++) {
+      for (let i = 0; i < 30 && !text; i++) {
         await new Promise(res => setTimeout(res, 2000));
         const s = await (await api(`/api/ocr?jobId=${encodeURIComponent(d.jobId)}`)).json();
         if (s.text) text = s.text;

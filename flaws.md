@@ -123,7 +123,7 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   `daily_activity`/`unlocks`/`recall_attempts`, and never deletes the auth user.
   (UI now exists — §9 D-15 — but server completeness is the backend owner's.)
 
-### B-06 · OCR submit/cap/polling are broken-by-design
+### B-06 · OCR submit/cap/polling are broken-by-design — FIXED
 - **P1.** (a) Failed submits burn the daily allowance: `pages++` before upstream;
   dummy-key test hit `429 DAILY_CAP` after 20 failed calls. (b) Cap is **global**,
   not per-user (plan: 20/user/day). (c) `ocrSubmit` primary path creates a job with
@@ -132,6 +132,7 @@ UNTESTED = needs real Sarvam key / Supabase project / physical device.
   key, but as written it cannot be sending the page image. (d) `GET /api/ocr` doesn't
   check `sarvamConfigured` (500 generic vs POST's clean 503) and has no job ownership.
   (e) Client polls only 24 s then tells the user to retry — each retry burns another page.
+- **FIXED 27 Dec (verified live with real key, local only):** correct Document AI surface is `POST /doc-ai/v1/job/parse` (multipart file + `language` + `output_format=md`) → `GET /doc-ai/v1/job/<id>/status` → `download-url` ZIP (.md extracted via JSZip). Cap is per-user 20/day counted only after successful submit; jobs owner-checked; GET without key returns clean 503; client polls up to 60 s. One-page test job completed with exact text. TTS (Bulbul v4 Flash, Hana+Ren speakers) and recall (sarvam-105b) also verified live locally in the same session.
 
 ### B-07 · Client pollutes the activity API with book text — FIXED
 - **FIXED 26 Dec (d98a297):** activity `sectionId` is now a djb2 hash of the sentence; no book text leaves the device via this route.

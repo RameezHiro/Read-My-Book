@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { voiceById } from '../voices';
 
 // Server-only Sarvam clients. Key never leaves the server (plan.md 6–7, 16).
@@ -60,34 +61,52 @@ Passage sentences (indexed):\n${sentences.map((s, i) => `[${i}] ${s}`).join('\n'
   return [];
 }
 
-/** Document AI (Parse): async job — submit, poll, fetch. One page per job from us. */
+/**
+ * Document AI Parse (Sarvam Vision): async job — submit multipart, poll status,
+ * download result ZIP. Verified live 27 Dec against the real API: the previous
+ * `/document-ai/job/v1` + `/document-ai/parse` JSON shapes both 404; the correct
+ * surface is `/doc-ai/v1/job/parse` → `/doc-ai/v1/job/<id>/status` → download-url.
+ */
 export async function ocrSubmit(imageBase64: string, mime: string): Promise<string> {
-  const r = await fetch('https://api.sarvam.ai/document-ai/job/v1', {
-    method: 'POST', headers: H(),
-    body: JSON.stringify({ job_type: 'url', job_parameters: { model: 'saarika:flash' } }),
+  const form = new FormData();
+  const bytes = Buffer.from(imageBase64, 'base64');
+  const isJpeg = /jpe?g/i.test(mime || '');
+  form.append('file', new Blob([bytes], { type: isJpeg ? 'image/jpeg' : 'image/png' }), isJpeg ? 'page.jpg' : 'page.png');
+  form.append('language', 'en-IN');
+  form.append('output_format', 'md');
+  const r = await fetch('https://api.sarvam.ai/doc-ai/v1/job/parse', {
+    method: 'POST', headers: { 'api-subscription-key': KEY() }, body: form,
   });
-  // Fallback shape handling: some tiers expose /document-ai/parse directly.
   if (!r.ok) throw new Error('upstream');
-  const job: any = await r.json().catch(() => ({}));
-  const jobId = job.job_id || job.id;
-  if (!jobId) {
-    const p = await fetch('https://api.sarvam.ai/document-ai/parse', {
-      method: 'POST', headers: H(),
-      body: JSON.stringify({ file_url: undefined, file: imageBase64, mime_type: mime }),
-    });
-    if (!p.ok) throw new Error('upstream');
-    const d: any = await p.json().catch(() => ({}));
-    return d.job_id || d.id || '';
-  }
+  const d: any = await r.json().catch(() => ({}));
+  const jobId = d.job_id || d.id;
+  if (!jobId) throw new Error('upstream');
   return jobId;
 }
+
 export async function ocrStatus(jobId: string): Promise<{ status: string; text?: string }> {
-  const r = await fetch(`https://api.sarvam.ai/document-ai/job/v1/${jobId}`, { headers: H() });
+  const r = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${jobId}/status`, { headers: H() });
   if (!r.ok) throw new Error('upstream');
   const d: any = await r.json();
-  const status = String(d.status || d.job_status || '').toLowerCase();
+  let status = String(d.status || d.job_status || '').toLowerCase();
+  if (status === 'rejected') status = 'failed';
   let text: string | undefined;
-  const raw = d?.result?.content || d?.output?.text || d?.text;
-  if (typeof raw === 'string') text = raw;
-  return { status: status || (text ? 'completed' : 'processing'), text };
+  if (status === 'completed' || status === 'partially_completed') {
+    const dlRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${jobId}/download-url`, { headers: H() });
+    if (dlRes.ok) {
+      const dl: any = await dlRes.json().catch(() => ({}));
+      if (dl.url) {
+        const zipRes = await fetch(dl.url);
+        if (zipRes.ok) {
+          const zip = await JSZip.loadAsync(Buffer.from(await zipRes.arrayBuffer()));
+          const names = Object.keys(zip.files).filter(n => n.toLowerCase().endsWith('.md')).sort();
+          const parts: string[] = [];
+          for (const n of names) parts.push(await zip.files[n].async('string'));
+          text = parts.join('\n').trim() || undefined;
+        }
+      }
+    }
+    if (!text) status = 'processing';
+  }
+  return { status: status || 'processing', text };
 }
