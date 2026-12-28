@@ -39,11 +39,11 @@ describe('B-01 TTS unlock enforcement', () => {
   it('rejects locked voice without Sarvam configured path ordering (400/403 before upstream)', async () => {
     // No SARVAM_API_KEY in test env → 503 expected for starter voices;
     // locked voice must NOT reach a 200.
-    const r = await ttsPost(req({ text: 'Hello.', voicePreset: 'sensei', lang: 'en-IN' }));
+    const r = await ttsPost(req({ text: 'Hello.', voicePreset: 'unknown-voice', lang: 'en-IN' }));
     expect([403, 503]).toContain(r.status);
   });
   it('rejects >600 chars with TOO_LONG semantics', async () => {
-    const r = await ttsPost(req({ text: 'a '.repeat(400), voicePreset: 'hana', lang: 'en-IN' }));
+    const r = await ttsPost(req({ text: 'a '.repeat(400), voicePreset: 'sakura', lang: 'en-IN' }));
     const d: any = await r.json().catch(() => ({}));
     expect(r.status).toBe(400);
     expect(d.code).toBe('TOO_LONG');

@@ -142,7 +142,7 @@ export default function Page() {
   const [petals, setPetals] = useState<number[]>([]);
   const [pendingBook, setPendingBook] = useState<Book | null>(null);
   const [pendingTitle, setPendingTitle] = useState('');
-  const [obVoice, setObVoice] = useState('hana');
+  const [obVoice, setObVoice] = useState('sakura');
   const [obName, setObName] = useState('');
   const [storageMb, setStorageMb] = useState<number | null>(null);
   const [showDelete, setShowDelete] = useState(false);
@@ -219,7 +219,15 @@ export default function Page() {
 
   // B-09: prefs/stats keyed by user so a second account on this device doesn't inherit the first's.
   const persistStats = useCallback((s: Stats, goal?: number) => { setStats(s); try { localStorage.setItem(`readora-stats:${userIdRef.current}`, JSON.stringify(s)); } catch {} }, []);
-  const persistPrefs = useCallback((p: Prefs) => { setPrefs(p); try { localStorage.setItem(`readora-prefs:${userIdRef.current}`, JSON.stringify(p)); } catch {} }, []);
+  const persistPrefs = useCallback((p: Prefs) => {
+    // Voice-switch fix: update the live ref synchronously so an immediate
+    // playFrom() restart (reader voice/speed change) sees the new values,
+    // not the pre-render closure. Also normalize legacy voice ids.
+    p = { ...p, voice: voiceById(p.voice).id };
+    prefsRef.current = p;
+    setPrefs(p);
+    try { localStorage.setItem(`readora-prefs:${userIdRef.current}`, JSON.stringify(p)); } catch {}
+  }, []);
   const loadUserLocal = useCallback((uid: string) => {
     // SEC-003: reset to defaults first so a new identity never inherits the
     // previous identity's in-memory prefs/stats (and then saves them as its own).
@@ -868,7 +876,7 @@ export default function Page() {
     // FUNC-015: stop book playback first — cancelling its utterance would
     // otherwise fire onEnd and skip ahead to the next sentence.
     if (handleRef.current) { handleRef.current.stop(); handleRef.current = null; setPlaying(false); setPreparing(false); }
-    if (select) persistPrefs({ ...prefs, voice: vId });
+    if (select) persistPrefs({ ...prefs, voice: vId, sampleNarrator: voiceById(vId).gender });
     const v = voiceById(vId);
     if ('speechSynthesis' in window) {
       speechSynthesis.cancel();
@@ -1111,8 +1119,8 @@ export default function Page() {
                   </select>
                 </label>
                 <span className="narrator-toggle" role="group" aria-label="Narrator">
-                  <button type="button" className={prefs.sampleNarrator === 'female' ? 'active' : ''} aria-pressed={prefs.sampleNarrator === 'female'} onClick={() => { applyPrefs({ sampleNarrator: 'female' }); if (playing && isSampleCurrent) void playFrom(sample, chapterIdx, sentIdx); }}>Female narrator</button>
-                  <button type="button" className={prefs.sampleNarrator === 'male' ? 'active' : ''} aria-pressed={prefs.sampleNarrator === 'male'} onClick={() => { applyPrefs({ sampleNarrator: 'male' }); if (playing && isSampleCurrent) void playFrom(sample, chapterIdx, sentIdx); }}>Male narrator</button>
+                  <button type="button" className={prefs.sampleNarrator === 'female' ? 'active' : ''} aria-pressed={prefs.sampleNarrator === 'female'} onClick={() => { applyPrefs({ sampleNarrator: 'female', voice: 'sakura' }); if (playing && isSampleCurrent) void playFrom(sample, chapterIdx, sentIdx); }} aria-label="Sakura, female narrator">Sakura</button>
+                  <button type="button" className={prefs.sampleNarrator === 'male' ? 'active' : ''} aria-pressed={prefs.sampleNarrator === 'male'} onClick={() => { applyPrefs({ sampleNarrator: 'male', voice: 'arthur' }); if (playing && isSampleCurrent) void playFrom(sample, chapterIdx, sentIdx); }} aria-label="Arthur, male narrator">Arthur</button>
                 </span>
               </div>
               <div className={`sample-text hl-${prefs.highlight}`}>
@@ -1329,7 +1337,7 @@ export default function Page() {
             <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} {tr('minLeft')}</span>
             {voiceMode === 'basic' && <span className="basic-chip" title={tr('basicVoiceTitle')}>{tr('basicVoice')}</span>}
             <label className="p-optional">{tr('speed')} <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
-            <select className="p-optional" aria-label={tr('voiceAria')} value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
+            <select className="p-optional" aria-label={tr('voiceAria')} value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value, sampleNarrator: voiceById(e.target.value).gender }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
               {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ` (${tr('lockedWord')})`}</option>)}
             </select>
             <label className="p-optional">{tr('volume')} <input className="vol" type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label={tr('volume')} onChange={e => { const v = Number(e.target.value); persistPrefs({ ...prefs, volume: v }); setPlayerVolume(v); }} /></label>

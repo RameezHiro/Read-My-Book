@@ -36,7 +36,7 @@ export interface Prefs {
   smallDefaultMigrated?: boolean;
 }
 export const DEFAULT_PREFS: Prefs = {
-  name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'hana', sampleNarrator: 'female',
+  name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'sakura', sampleNarrator: 'female',
   speed: 1, dailyGoalMin: 5, recallOn: true, textScale: 0.85, demo: false, onboardingDone: false,
   theme: 'light', volume: 1, reduceMotion: false, readingFont: 'serif', highlight: 'both', continuous: false, uiLanguage: 'en',
 };
