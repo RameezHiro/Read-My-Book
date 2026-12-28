@@ -42,6 +42,15 @@ function HeroCharacterArt({ voiceId, className = '' }: { voiceId: string; classN
   );
 }
 
+// Wordmark with enlarged crimson initials (R·M·B) as a design highlight.
+function BrandName() {
+  return (
+    <span className="brand-name" aria-label={APP_NAME}>
+      <span aria-hidden="true">{APP_NAME.split(' ').map((w, i) => (<span key={i}>{i > 0 ? ' ' : ''}<span className="brand-initial">{w.charAt(0)}</span>{w.slice(1)}</span>))}</span>
+    </span>
+  );
+}
+
 interface Stats { totalMinutes: number; totalSentences: number; xp: number; recallCorrect: number; finished: boolean; days: Record<string, number>; heard: Record<string, 1>; chapterXp?: Record<string, 1>; nightDates?: Record<string, 1>; finishedBooks?: Record<string, 1>; goalXpDays?: Record<string, 1>; }
 const emptyStats = (): Stats => ({ totalMinutes: 0, totalSentences: 0, xp: 0, recallCorrect: 0, finished: false, days: {}, heard: {}, chapterXp: {}, nightDates: {}, finishedBooks: {}, goalXpDays: {} });
 const fmtDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -134,7 +143,6 @@ export default function Page() {
   const [pendingTitle, setPendingTitle] = useState('');
   const [obVoice, setObVoice] = useState('hana');
   const [obName, setObName] = useState('');
-  const [rewardsTab, setRewardsTab] = useState<'rewards' | 'achievements'>('rewards');
   const [storageMb, setStorageMb] = useState<number | null>(null);
   const [showDelete, setShowDelete] = useState(false);
   const [delText, setDelText] = useState('');
@@ -950,7 +958,7 @@ export default function Page() {
       <a className="skip-link" href="#main">Skip to main content</a>
       <aside className={`sidebar ${navOpen ? 'open' : ''}`} aria-label="Primary">
         <div className="side-head">
-          <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><span>{APP_NAME}</span></div>
+          <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><BrandName /></div>
           <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}><Icon name="close" size={16} /></button>
         </div>
         <nav>
@@ -965,9 +973,8 @@ export default function Page() {
       <main id="main" tabIndex={-1}>
         <header className="topbar">
           <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
-          <div className="brand mobile-brand"><img className="brand-logo" src="/logo.svg" alt="" width="30" height="30" /> {APP_NAME}</div>
+          <div className="brand mobile-brand"><img className="brand-logo" src="/logo.svg" alt="" width="30" height="30" /> <BrandName /></div>
           <div className="top-actions">
-            <button className="icon-btn" aria-label={tr('uploadBook')} title={tr('uploadBook')} onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
             {languageButton}
             {themeButton}
             <span className="xp" title={tr('xpTitle')}>{stats.xp} XP</span>
@@ -1017,7 +1024,7 @@ export default function Page() {
         {view === 'landing' && (
           <div className="landing">
             <div className="landing-head">
-              <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><span>{APP_NAME}</span></div>
+              <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><BrandName /></div>
               <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>{languageButton}{themeButton}</span>
             </div>
             <h1>{tr('landingHeadline')}</h1>
@@ -1073,8 +1080,8 @@ export default function Page() {
               {previewJsx}
               <h3 className="subhead"><Icon name="music" size={16} /> {tr('chooseVoice')}</h3>
               <div className="voice-cards">
-                {VOICES.slice(0, showAllVoices ? VOICES.length : 4).map((v, idx) => (
-                  <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'} ${previewingId === v.id ? 'previewing' : ''} ${idx === 4 ? 'voice-wide' : ''}`} aria-pressed={prefs.voice === v.id} onClick={() => previewVoice(v.id)}>
+                {VOICES.slice(0, showAllVoices ? VOICES.length : 4).map(v => (
+                  <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'} ${previewingId === v.id ? 'previewing' : ''}`} aria-pressed={prefs.voice === v.id} onClick={() => previewVoice(v.id)}>
                     <span className={`voice-face ${v.cls}`} aria-hidden="true">{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
                     <span><strong>{v.name}</strong><small>{v.desc}{unlocked(v.id) ? '' : ` · ${unlockLabel(v.id)}`}</small></span>
                     {prefs.voice === v.id && <span className="vcheck"><Icon name="check" size={16} /></span>}
@@ -1183,17 +1190,7 @@ export default function Page() {
 
         {view === 'rewards' && <>
           <h1 className="page-title">{tr('rewardsTitle')}</h1>
-          <div className="rewards-tabs" role="tablist" aria-label="Rewards and achievements" onKeyDown={e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); setRewardsTab(t => t === 'rewards' ? 'achievements' : 'rewards'); } }}>
-            <button role="tab" aria-selected={rewardsTab === 'rewards'} className={rewardsTab === 'rewards' ? 'active' : ''} onClick={() => setRewardsTab('rewards')}>{tr('rewardsTitle')}</button>
-            <button role="tab" aria-selected={rewardsTab === 'achievements'} className={rewardsTab === 'achievements' ? 'active' : ''} onClick={() => setRewardsTab('achievements')}>{tr('achievementsTitle')}</button>
-          </div>
-          {rewardsTab === 'achievements' ? (
-            <div className="ach-grid" role="tabpanel" aria-label="Achievements">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
-              <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
-              <p className="muted">{got ? tr('earned') : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
-            </div>
-          ) : (
-          <div className="card" role="tabpanel" aria-label={tr('rewardsTitle')}>
+          <div className="card">
             <p><strong>{stats.xp} XP</strong> · {Math.floor(stats.totalMinutes)} {tr('minutesListened')} · {stats.recallCorrect} {tr('recallAnswers')}</p>
             {VOICES.map(v => <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--rule)' }}>
               <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
@@ -1201,7 +1198,6 @@ export default function Page() {
               {unlocked(v.id) && <button className={`btn secondary small ${previewingId === v.id ? 'previewing' : ''}`} style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}><Icon name="play" size={13} /> {previewingId === v.id ? tr('playingPreview') : tr('preview')}</button>}
             </div>)}
           </div>
-          )}
         </>}
 
         {view === 'settings' && <>
