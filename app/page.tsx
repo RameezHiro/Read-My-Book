@@ -1023,7 +1023,7 @@ export default function Page() {
             <h1>{tr('landingHeadline')}</h1>
             <p>{tr('landingTagline')}</p>
             <div className="hero-cta">
-              <button className="btn primary" autoFocus onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> {tr('sampleChapter')}</button>
+              <button className="btn primary" autoFocus onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> <span className="sample-full">{tr('sampleChapter')}</span><span className="sample-short">{tr('sampleChapterShort')}</span></button>
               {supabaseConfigured()
                 ? <GoogleSignInButton onClick={googleSignIn} />
                 : <button className="btn secondary" onClick={() => setView('home')}>{tr('openApp')}</button>}
@@ -1049,7 +1049,7 @@ export default function Page() {
               <p>{tr('heroSub')}</p>
               <div className="hero-cta">
                 <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" size={18} /> {tr('uploadBook')}</button>
-                <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> {tr('sampleChapter')}</button>
+                <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> <span className="sample-full">{tr('sampleChapter')}</span><span className="sample-short">{tr('sampleChapterShort')}</span></button>
               </div>
               <p className="hero-note">{tr('landingNote')}</p>
             </div>
