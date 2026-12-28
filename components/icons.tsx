@@ -4,7 +4,7 @@ export type IconName =
   | 'home' | 'book' | 'trophy' | 'gift' | 'settings' | 'bell' | 'menu' | 'close'
   | 'upload' | 'play' | 'pause' | 'skipBack' | 'skipFwd' | 'rotateBack' | 'rotateFwd'
   | 'lock' | 'flame' | 'star' | 'sparkle' | 'flower' | 'sword' | 'sun' | 'cap'
-  | 'music' | 'check' | 'user' | 'landmark' | 'plus' | 'expand';
+  | 'music' | 'check' | 'user' | 'landmark' | 'plus' | 'expand' | 'globe' | 'moon';
 
 const PATHS: Record<Exclude<IconName, 'play' | 'pause'>, React.ReactNode> = {
   home: <><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M9 22V12h6v10" /></>,
@@ -34,6 +34,8 @@ const PATHS: Record<Exclude<IconName, 'play' | 'pause'>, React.ReactNode> = {
   landmark: <><line x1="3" x2="21" y1="22" y2="22" /><line x1="6" x2="6" y1="18" y2="11" /><line x1="10" x2="10" y1="18" y2="11" /><line x1="14" x2="14" y1="18" y2="11" /><line x1="18" x2="18" y1="18" y2="11" /><polygon points="12 2 20 7 4 7" /></>,
   plus: <><path d="M5 12h14" /><path d="M12 5v14" /></>,
   expand: <><path d="m21 21-6-6m6 6v-4.8m0 4.8h-4.8" /><path d="M3 16.2V21m0 0h4.8M3 21l6-6" /><path d="M21 7.8V3m0 0h-4.8M21 3l-6 6" /><path d="M3 7.8V3m0 0h4.8M3 3l6 6" /></>,
+  globe: <><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" /></>,
+  moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />,
 };
 
 // Official multi-colour Google "G" logo (Google brand asset, 18×18 viewBox).

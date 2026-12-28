@@ -1,3 +1,5 @@
+import type { UiLang } from './i18n';
+
 export type BookFormat = 'pdf' | 'epub' | 'docx' | 'txt' | 'image';
 export interface Sentence { id: string; text: string; lang: 'en-IN' | 'hi-IN'; chars: number; /** UI-001: first sentence of a paragraph (older saved books omit it). */ para?: boolean; }
 export interface Chapter { id: string; title: string; order: number; sentences: Sentence[]; }
@@ -26,9 +28,13 @@ export interface Prefs {
   readingFont: 'serif' | 'sans'; highlight: 'blush' | 'underline' | 'both';
   /** FUNC-010: keep playing into the next chapter instead of stopping for recall. */
   continuous: boolean;
+  /** Interface (frontend) language — see lib/i18n/locales/*.json. Default en. */
+  uiLanguage: UiLang;
+  /** One-time migration marker: Small text became the default (see loadUserLocal). */
+  smallDefaultMigrated?: boolean;
 }
 export const DEFAULT_PREFS: Prefs = {
   name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'hana',
-  speed: 1, dailyGoalMin: 5, recallOn: true, textScale: 1, demo: false, onboardingDone: false,
-  theme: 'light', volume: 1, reduceMotion: false, readingFont: 'serif', highlight: 'both', continuous: false,
+  speed: 1, dailyGoalMin: 5, recallOn: true, textScale: 0.85, demo: false, onboardingDone: false,
+  theme: 'light', volume: 1, reduceMotion: false, readingFont: 'serif', highlight: 'both', continuous: false, uiLanguage: 'en',
 };

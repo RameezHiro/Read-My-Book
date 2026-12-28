@@ -4,6 +4,7 @@ import { db, listBooks } from '@/lib/db';
 import { fileToBook, renderPdfPageJpeg, sampleBook, ExtractError } from '@/lib/extract/extract';
 import { cleanText, splitSentences, uid } from '@/lib/extract/cleanup';
 import { fetchTts, fetchSampleAudio, speakSentence, prefetchOneAhead, pickBrowserVoice, browserPitch, setPlayerVolume, storageBytes, type SpeakHandle } from '@/lib/player';
+import { UI_LANGS, translate, isUiLang, type UiLang } from '@/lib/i18n';
 import { api, authIdentity, browserSupabase, restoreBrowserSession, supabaseConfigured, type AuthIdentity } from '@/lib/supabase-browser';
 import { VOICES, voiceById } from '@/lib/voices';
 import type { Book, Prefs } from '@/lib/types';
@@ -109,6 +110,8 @@ export default function Page() {
   const [ocrBusy, setOcrBusy] = useState<number | null>(null);
   const [sort, setSort] = useState<'recent' | 'title'>('recent');
   const [navOpen, setNavOpen] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
+  const [isDark, setIsDark] = useState(false);
   const [userId, setUserId] = useState('guest');
   const [authIdentityState, setAuthIdentityState] = useState<AuthIdentity | null>(null);
   const userEmail = authIdentityState?.email || '';
@@ -121,6 +124,7 @@ export default function Page() {
   const [hasStarted, setHasStarted] = useState(false);
   const [userScrolled, setUserScrolled] = useState(false);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [showAllVoices, setShowAllVoices] = useState(false);
   const [unlockToast, setUnlockToast] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{ title: string; message: string; confirmLabel: string; onConfirm: () => void | Promise<void> } | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -211,7 +215,21 @@ export default function Page() {
     // SEC-003: reset to defaults first so a new identity never inherits the
     // previous identity's in-memory prefs/stats (and then saves them as its own).
     setPrefs({ ...DEFAULT_PREFS }); setStats(emptyStats());
-    try { const p = JSON.parse(localStorage.getItem(`readora-prefs:${uid}`) || 'null'); if (p) setPrefs({ ...DEFAULT_PREFS, ...p }); } catch {}
+    try {
+      const p = JSON.parse(localStorage.getItem(`readora-prefs:${uid}`) || 'null');
+      if (p) {
+        const merged: Prefs = { ...DEFAULT_PREFS, ...p };
+        // One-time migration: Small (0.85) is now the default text size in every
+        // UI language. Existing untouched Standard (1) prefs migrate once; an
+        // explicit Large choice is respected; later explicit choices stick.
+        if (!merged.smallDefaultMigrated) {
+          if (!p.textScale || Number(p.textScale) === 1) merged.textScale = 0.85;
+          merged.smallDefaultMigrated = true;
+          try { localStorage.setItem(`readora-prefs:${uid}`, JSON.stringify(merged)); } catch {}
+        }
+        setPrefs(merged);
+      }
+    } catch {}
     try { const s = JSON.parse(localStorage.getItem(`readora-stats:${uid}`) || 'null'); if (s) setStats({ ...emptyStats(), ...s }); } catch {}
   }, []);
 
@@ -384,6 +402,14 @@ export default function Page() {
   // dashboard shell with a separate full-screen landing view.
   useEffect(() => { if (prefsLoaded && prefs.onboardingDone === false && view === 'home') { const t = setTimeout(() => setShowOnboarding(true), 600); return () => clearTimeout(t); } }, [prefsLoaded, prefs.onboardingDone, view]);
   useEffect(() => { document.documentElement.style.setProperty('--read-scale', String(prefs.textScale)); }, [prefs.textScale]);
+  useEffect(() => { document.documentElement.lang = isUiLang(prefs.uiLanguage || 'en') ? prefs.uiLanguage : 'en'; }, [prefs.uiLanguage]);
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setIsDark(prefs.theme === 'dark' || (prefs.theme === 'system' && mq.matches));
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [prefs.theme]);
   useEffect(() => { document.documentElement.style.setProperty('--read-font', prefs.readingFont === 'sans' ? '"Atkinson Hyperlegible", "Noto Serif Devanagari", system-ui, sans-serif' : '"Source Serif 4", "Noto Serif Devanagari", Georgia, serif'); }, [prefs.readingFont]);
   useEffect(() => { document.documentElement.dataset.motion = prefs.reduceMotion ? 'reduced' : 'full'; }, [prefs.reduceMotion]);
   useEffect(() => { setPlayerVolume(prefs.volume ?? 1); }, [prefs.volume]);
@@ -868,22 +894,49 @@ export default function Page() {
 
   const sample = useMemo(() => sampleBook(), []);
 
+  const tr = (k: string) => translate(isUiLang(prefs.uiLanguage || 'en') ? (prefs.uiLanguage as UiLang) : 'en', k);
+
+  const languageButton = (
+    <div className="lang-wrap">
+      <button type="button" className="lang-btn" aria-haspopup="menu" aria-expanded={langOpen} aria-label={tr('interfaceLanguage')} title={tr('interfaceLanguage')} onClick={() => setLangOpen(o => !o)}>
+        <Icon name="globe" size={17} /> <span>{(prefs.uiLanguage || 'en').toUpperCase()}</span>
+      </button>
+      {langOpen && <>
+        <button type="button" className="lang-backdrop" aria-label={tr('cancel')} onClick={() => setLangOpen(false)} />
+        <div className="lang-menu" role="menu" aria-label={tr('interfaceLanguage')}>
+          {UI_LANGS.map(l => (
+            <button key={l.code} type="button" role="menuitemradio" aria-checked={prefs.uiLanguage === l.code} className={prefs.uiLanguage === l.code ? 'active' : ''} onClick={() => { applyPrefs({ uiLanguage: l.code }); setLangOpen(false); }}>
+              <span className="lang-native">{l.native}</span><small>{l.label}</small>
+              {prefs.uiLanguage === l.code && <span className="lang-check"><Icon name="check" size={15} /></span>}
+            </button>
+          ))}
+        </div>
+      </>}
+    </div>
+  );
+
+  const themeButton = (
+    <button type="button" className="icon-btn" aria-pressed={isDark} aria-label={isDark ? tr('optLight') : tr('optDark')} title={isDark ? tr('optLight') : tr('optDark')} onClick={() => applyPrefs({ theme: isDark ? 'light' : 'dark' })}>
+      <Icon name={isDark ? 'sun' : 'moon'} size={19} />
+    </button>
+  );
+
   const previewJsx = pendingBook && (
     <div className="preview-card" role="group" aria-label="Upload preview">
-      <strong>Preview before saving</strong>
-      <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginTop: 8 }}>Title
+      <strong>{tr('previewTitle')}</strong>
+      <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginTop: 8 }}>{tr('titleField')}
         <input type="text" value={pendingTitle} onChange={e => setPendingTitle(e.target.value)} />
       </label>
       <p className="muted" style={{ marginTop: 8 }}>
-        {pendingBook.format.toUpperCase()} · {pendingBook.chapters.length} chapter(s) · detected language:{' '}
-        {pendingBook.chapters.flatMap(c => c.sentences)[0]?.lang === 'hi-IN' ? 'Hindi' : 'English'}
-        {pendingBook.pendingPages?.length ? ` · ${pendingBook.pendingPages.length} scanned page(s) read on reach` : ''}
+        {pendingBook.format.toUpperCase()} · {pendingBook.chapters.length} {tr('chaptersWord')} · {tr('detectedLang')}{' '}
+        {pendingBook.chapters.flatMap(c => c.sentences)[0]?.lang === 'hi-IN' ? tr('hindiWord') : tr('englishWord')}
+        {pendingBook.pendingPages?.length ? ` · ${pendingBook.pendingPages.length} ${tr('scansReadOnReach')}` : ''}
       </p>
       {pendingBook.chapters.length > 1 && <ol className="muted">{pendingBook.chapters.slice(0, 8).map(c => <li key={c.id}>{c.title}</li>)}</ol>}
-      <p style={{ marginTop: 6 }}>{pendingBook.chapters.flatMap(c => c.sentences).slice(0, 2).map(s => s.text).join(' ') || 'No text yet — scanned pages are read when you reach them.'}</p>
+      <p style={{ marginTop: 6 }}>{pendingBook.chapters.flatMap(c => c.sentences).slice(0, 2).map(s => s.text).join(' ') || tr('noTextPreview')}</p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-        <button className="btn primary small" onClick={() => void confirmPreview()}>Add to library</button>
-        <button className="btn secondary small" onClick={cancelPreview}>Cancel</button>
+        <button className="btn primary small" onClick={() => void confirmPreview()}>{tr('addToLibrary')}</button>
+        <button className="btn secondary small" onClick={cancelPreview}>{tr('cancel')}</button>
       </div>
     </div>
   );
@@ -901,12 +954,12 @@ export default function Page() {
           <button className="nav-close" aria-label="Close navigation" onClick={() => setNavOpen(false)}><Icon name="close" size={16} /></button>
         </div>
         <nav>
-          {([['home', 'home', 'Home'], ['library', 'book', 'My Library'], ['achievements', 'trophy', 'Achievements'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
+          {([['home', 'home', tr('navHome')], ['library', 'book', tr('navLibrary')], ['achievements', 'trophy', tr('navAchievements')], ['rewards', 'gift', tr('navRewards')], ['settings', 'settings', tr('navSettings')]] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
             <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} aria-current={view === v ? 'page' : undefined} onClick={() => show(v)}><Icon name={icon} size={18} /> {label}{v === 'library' && <span className="count">{books.length}</span>}</button>
           ))}
         </nav>
-        <div className="side-art" aria-hidden="true"><p>“In every story, she found a little piece of herself.”</p></div>
-        <div className="privacy-note">Your file stays on this device. Sentences you listen to are sent to Sarvam to create audio. Scanned pages you open are sent to Sarvam to read the text.</div>
+        <div className="side-art" aria-hidden="true"><p>{tr('sideQuote')}</p></div>
+        <div className="privacy-note">{tr('privacyNote')}</div>
       </aside>
 
       <main id="main" tabIndex={-1}>
@@ -914,9 +967,11 @@ export default function Page() {
           <button className="hamburger" aria-label="Open navigation" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" size={20} /></button>
           <div className="brand mobile-brand"><img className="brand-logo" src="/logo.svg" alt="" width="30" height="30" /> {APP_NAME}</div>
           <div className="top-actions">
-            <button className="icon-btn" aria-label="Upload a book" title="Upload a book" onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
-            <span className="xp" title="Experience points">{stats.xp} XP</span>
-            <button className="icon-btn bell-btn" aria-label="Notifications" title="Notifications" onClick={() => showToast(`Streak: ${streak} day(s) · Goal ${prefs.dailyGoalMin} min/day`)}><Icon name="bell" size={19} /></button>
+            <button className="icon-btn" aria-label={tr('uploadBook')} title={tr('uploadBook')} onClick={() => fileRef.current?.click()}><Icon name="upload" size={19} /></button>
+            {languageButton}
+            {themeButton}
+            <span className="xp" title={tr('xpTitle')}>{stats.xp} XP</span>
+            <button className="icon-btn bell-btn" aria-label={tr('notifications')} title={tr('notifications')} onClick={() => showToast(`${tr('streakToast')} ${streak} ${streak === 1 ? tr('dayWord') : tr('daysWord')} · ${tr('goalWord')} ${prefs.dailyGoalMin} ${tr('perDay')}`)}><Icon name="bell" size={19} /></button>
             <div className="profile-wrap" ref={profileRef}>
               <button
                 className={`profile-btn${authIdentityState ? '' : ' profile-btn-guest'}`}
@@ -940,17 +995,17 @@ export default function Page() {
                       ? <img className="profile-menu-face" src={authIdentityState.avatarUrl} alt="" width="44" height="44" referrerPolicy="no-referrer" />
                       : <span className="profile-menu-face profile-menu-face-fallback" aria-hidden="true">{authIdentityState ? (authIdentityState.name || authIdentityState.email || 'G').trim().split(/\s+/).map(w => w.charAt(0)).slice(0, 2).join('').toUpperCase() || 'G' : <Icon name="user" size={20} />}</span>}
                     <span className="profile-menu-id">
-                      <strong className="profile-menu-name">{authIdentityState ? authIdentityState.name : 'Guest'}</strong>
-                      <span className="profile-menu-email">{authIdentityState ? authIdentityState.email : 'Not signed in'}</span>
+                      <strong className="profile-menu-name">{authIdentityState ? authIdentityState.name : tr('guest')}</strong>
+                      <span className="profile-menu-email">{authIdentityState ? authIdentityState.email : tr('notSignedIn')}</span>
                     </span>
                   </div>
                   {authIdentityState ? <>
-                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="user" size={17} /> My Profile</button>
-                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="settings" size={17} /> Settings</button>
-                    <button type="button" role="menuitem" className="profile-menu-item" autoFocus onClick={() => { setProfileOpen(false); askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: signOutAccount }); }}><Icon name="close" size={17} /> Sign Out</button>
+                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="user" size={17} /> {tr('myProfile')}</button>
+                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="settings" size={17} /> {tr('navSettings')}</button>
+                    <button type="button" role="menuitem" className="profile-menu-item" autoFocus onClick={() => { setProfileOpen(false); askConfirm({ title: tr('signOutQ'), message: tr('signOutMsg'), confirmLabel: tr('signOut'), onConfirm: signOutAccount }); }}><Icon name="close" size={17} /> {tr('signOut')}</button>
                   </> : <>
                     {supabaseConfigured() && <GoogleSignInButton onClick={googleSignIn} />}
-                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="settings" size={17} /> Settings</button>
+                    <button type="button" role="menuitem" className="profile-menu-item" onClick={() => { setProfileOpen(false); show('settings'); }}><Icon name="settings" size={17} /> {tr('navSettings')}</button>
                   </>}
                 </div>
               )}
@@ -961,20 +1016,23 @@ export default function Page() {
 
         {view === 'landing' && (
           <div className="landing">
-            <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><span>{APP_NAME}</span></div>
-            <h1>Upload. Listen. Fall in love with books again.</h1>
-            <p>Upload a book, paper or report and have it read aloud while the text lights up — then check that you remember it.</p>
+            <div className="landing-head">
+              <div className="brand"><img className="brand-logo" src="/logo.svg" alt="" width="34" height="34" /><span>{APP_NAME}</span></div>
+              <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>{languageButton}{themeButton}</span>
+            </div>
+            <h1>{tr('landingHeadline')}</h1>
+            <p>{tr('landingTagline')}</p>
             <div className="hero-cta">
-              <button className="btn primary" autoFocus onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try a sample chapter</button>
+              <button className="btn primary" autoFocus onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> {tr('sampleChapter')}</button>
               {supabaseConfigured()
                 ? <GoogleSignInButton onClick={googleSignIn} />
-                : <button className="btn secondary" onClick={() => setView('home')}>Open the app</button>}
+                : <button className="btn secondary" onClick={() => setView('home')}>{tr('openApp')}</button>}
             </div>
-            <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
+            <p className="hero-note">{tr('landingNote')}</p>
             <ul className="landing-points">
-              <li><span className="brand-mark" aria-hidden="true"><Icon name="book" size={18} /></span> Your file stays on this device</li>
-              <li><span className="brand-mark" aria-hidden="true"><Icon name="music" size={18} /></span> Character voices you unlock as you listen</li>
-              <li><span className="brand-mark" aria-hidden="true"><Icon name="check" size={18} /></span> Follow along as it reads, then recall what you heard</li>
+              <li><span className="brand-mark" aria-hidden="true"><Icon name="book" size={18} /></span> {tr('pointDevice')}</li>
+              <li><span className="brand-mark" aria-hidden="true"><Icon name="music" size={18} /></span> {tr('pointVoices')}</li>
+              <li><span className="brand-mark" aria-hidden="true"><Icon name="check" size={18} /></span> {tr('pointFollow')}</li>
             </ul>
             <HeroCharacterArt voiceId={prefs.voice} className="landing-art" />
           </div>
@@ -982,51 +1040,52 @@ export default function Page() {
 
         {view === 'home' && <>
           {continueBook && <div className="continue-card">
-            <div><div className="eyebrow">Continue reading</div><strong>{continueBook.title}</strong><span>{continueBook.chapters[continueBook.pos?.chapter || 0]?.title}</span></div>
-            <button className="btn primary" onClick={() => { openBook(continueBook); setTimeout(() => void playFrom(continueBook, continueBook.pos?.chapter || 0, continueBook.pos?.sentence || 0), 120); }}><Icon name="play" size={15} /> Resume</button>
+            <div><div className="eyebrow">{tr('continueReading')}</div><strong>{continueBook.title}</strong><span>{continueBook.chapters[continueBook.pos?.chapter || 0]?.title}</span></div>
+            <button className="btn primary" onClick={() => { openBook(continueBook); setTimeout(() => void playFrom(continueBook, continueBook.pos?.chapter || 0, continueBook.pos?.sentence || 0), 120); }}><Icon name="play" size={15} /> {tr('resume')}</button>
           </div>}
           <div className={`hero ${continueBook ? 'returning' : ''}`}>
             <div className="hero-copy">
-              <h1>Upload. Listen.<br />Fall in love with <em>books</em> again.</h1>
-              <p>Upload a book, paper or report and have it read aloud while the text lights up.</p>
+              <h1>{tr('heroHeadline1')}<br />{tr('heroHeadline2')} <em>{tr('heroHeadline3')}</em> {tr('heroHeadline4')}</h1>
+              <p>{tr('heroSub')}</p>
               <div className="hero-cta">
-                <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" size={18} /> Upload a book</button>
-                <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try a sample chapter</button>
+                <button className="btn primary" onClick={() => fileRef.current?.click()}><Icon name="upload" size={18} /> {tr('uploadBook')}</button>
+                <button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> {tr('sampleChapter')}</button>
               </div>
-              <p className="hero-note">No account needed for the sample · First sentence in under 60 seconds</p>
+              <p className="hero-note">{tr('landingNote')}</p>
             </div>
             <HeroCharacterArt voiceId={prefs.voice} className="hero-bg" />
           </div>
 
           <div className="grid-2">
             <div className="card">
-              <h2>Start reading</h2>
-              <div className="dropzone" tabIndex={0} aria-label="Upload a book file" onKeyDown={goPage}
+              <h2>{tr('startReadingHead')}</h2>
+              <div className="dropzone" tabIndex={0} aria-label={tr('uploadBook')} onKeyDown={goPage}
                 onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add('drag'); }}
                 onDragLeave={e => e.currentTarget.classList.remove('drag')}
                 onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('drag'); void handleFile(e.dataTransfer.files?.[0]); }}>
                 <div className="dz-icon" aria-hidden="true"><Icon name="upload" size={36} /></div>
-                <p>Drag &amp; drop your book here<br />or <span className="link" role="button" tabIndex={0} onClick={() => fileRef.current?.click()} onKeyDown={e => { if (e.key === 'Enter') fileRef.current?.click(); }}>choose a file</span></p>
-                <p className="muted">Supported formats: PDF, EPUB, TXT, DOCX, JPG and PNG</p>
+                <p>{tr('dragDrop')}<br />{tr('orWord')} <span className="link" role="button" tabIndex={0} onClick={() => fileRef.current?.click()} onKeyDown={e => { if (e.key === 'Enter') fileRef.current?.click(); }}>{tr('chooseFile')}</span></p>
+                <p className="muted">{tr('formats')}</p>
               </div>
-              {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span>{uploadState.ratio < 1 && <button className="btn secondary small" style={{ marginLeft: 10 }} onClick={() => uploadAbortRef.current?.abort()}>Cancel</button>}</div>}
-              <p className="fine">Only upload material you have the right to use. Max 25 MB (images 10 MB). Legacy .doc is not supported.</p>
+              {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span>{uploadState.ratio < 1 && <button className="btn secondary small" style={{ marginLeft: 10 }} onClick={() => uploadAbortRef.current?.abort()}>{tr('cancel')}</button>}</div>}
+              <p className="fine">{tr('uploadFine')}</p>
               {uploadError && <div className="error" role="alert">{uploadError}</div>}
               {previewJsx}
-              <h3 className="subhead"><Icon name="music" size={16} /> Choose your voice</h3>
+              <h3 className="subhead"><Icon name="music" size={16} /> {tr('chooseVoice')}</h3>
               <div className="voice-cards">
-                {VOICES.slice(0, 4).map(v => (
-                  <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'} ${previewingId === v.id ? 'previewing' : ''}`} aria-pressed={prefs.voice === v.id} onClick={() => previewVoice(v.id)}>
+                {VOICES.slice(0, showAllVoices ? VOICES.length : 4).map((v, idx) => (
+                  <button key={v.id} className={`voice-card ${prefs.voice === v.id ? 'selected' : ''} ${unlocked(v.id) ? '' : 'locked'} ${previewingId === v.id ? 'previewing' : ''} ${idx === 4 ? 'voice-wide' : ''}`} aria-pressed={prefs.voice === v.id} onClick={() => previewVoice(v.id)}>
                     <span className={`voice-face ${v.cls}`} aria-hidden="true">{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
                     <span><strong>{v.name}</strong><small>{v.desc}{unlocked(v.id) ? '' : ` · ${unlockLabel(v.id)}`}</small></span>
                     {prefs.voice === v.id && <span className="vcheck"><Icon name="check" size={16} /></span>}
                   </button>
                 ))}
               </div>
+              {VOICES.length > 4 && <button className="btn secondary small" style={{ marginTop: 10 }} aria-expanded={showAllVoices} onClick={() => setShowAllVoices(v => !v)}>{showAllVoices ? tr('lessVoices') : tr('moreVoices')}</button>}
             </div>
 
             <div className="card reader-preview">
-              <div className="rp-head"><strong className="crimson"><Icon name="book" size={16} /> Reading…</strong><span>Sample · Chapter 1</span></div>
+              <div className="rp-head"><strong className="crimson"><Icon name="book" size={16} /> {tr('reading')}</strong><span>{tr('sampleChapterLabel')}</span></div>
               <div className={`sample-text hl-${prefs.highlight}`}>
                 {sample.chapters[0].sentences.map((s, i) => (
                   <span key={s.id} tabIndex={i === 0 ? 0 : -1} aria-current={isSampleCurrent && chapterIdx === 0 && sentIdx === i ? 'true' : undefined} className={`sent ${isSampleCurrent && chapterIdx === 0 && sentIdx === i && hasStarted ? 'current' : ''} ${preparing && isSampleCurrent && sentIdx === i ? 'loading' : ''}`}
@@ -1035,50 +1094,50 @@ export default function Page() {
                 ))}
               </div>
               <div className="mini-player">
-                <button className="round" aria-label="Previous sentence" onClick={() => void playFrom(sample, 0, Math.max(0, (isSampleCurrent ? sentIdx : 0) - 1))}><Icon name="rotateBack" size={18} /></button>
-                <button className="round play" aria-label={playing && isSampleCurrent ? 'Pause' : 'Play sample'} onClick={() => { if (isSampleCurrent) togglePlay(); else void playFrom(sample, 0, 0); }}>{playing && isSampleCurrent ? <Icon name="pause" size={18} /> : <Icon name="play" size={18} />}</button>
-                <button className="round" aria-label="Next sentence" onClick={() => void playFrom(sample, 0, Math.min((isSampleCurrent ? sentIdx : 0) + 1, sampleSentLen - 1))}><Icon name="rotateFwd" size={18} /></button>
+                <button className="round" aria-label={tr('prevSentence')} onClick={() => void playFrom(sample, 0, Math.max(0, (isSampleCurrent ? sentIdx : 0) - 1))}><Icon name="rotateBack" size={18} /></button>
+                <button className="round play" aria-label={playing && isSampleCurrent ? tr('pause') : tr('playSample')} onClick={() => { if (isSampleCurrent) togglePlay(); else void playFrom(sample, 0, 0); }}>{playing && isSampleCurrent ? <Icon name="pause" size={18} /> : <Icon name="play" size={18} />}</button>
+                <button className="round" aria-label={tr('nextSentence')} onClick={() => void playFrom(sample, 0, Math.min((isSampleCurrent ? sentIdx : 0) + 1, sampleSentLen - 1))}><Icon name="rotateFwd" size={18} /></button>
                 <div className="track"><span style={{ width: `${isSampleCurrent ? sentIdx / sampleSentLen * 100 : 0}%` }} /></div>
                 <span className="time">{isSampleCurrent ? `${sentIdx + 1} / ${sampleSentLen}` : `~${fmtTime(sampleChars / DUR_HINT * 60)}`}</span>
-                <button className="btn small secondary" onClick={() => openBook(sample)}>Open reader</button>
+                <button className="btn small secondary" onClick={() => openBook(sample)}>{tr('openReader')}</button>
               </div>
             </div>
           </div>
 
           <div className="grid-4">
             <div className="card stat">
-              <h3><Icon name="flame" size={18} /> Reading streak</h3>
-              <div className="stat-big"><span>{streak} {streak === 1 ? 'day' : 'days'}</span>
+              <h3><Icon name="flame" size={18} /> {tr('streakTitle')}</h3>
+              <div className="stat-big"><span>{streak} {streak === 1 ? tr('dayWord') : tr('daysWord')}</span>
                 <span className="bars" aria-hidden="true">{[...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); const m = stats.days[fmtDate(d)] || 0; const mx = Math.max(5, ...Object.values(stats.days)); return <i key={i} className={i === 6 ? 'today' : ''} style={{ height: `${Math.max(6, m / mx * 44)}px` }} />; })}</span></div>
-              <p className="muted">{streak ? 'Keep going!' : 'Listen for 5 minutes to start a streak.'}</p>
-              <p className="muted">Today: {Math.floor(stats.days[today()] || 0)} of {prefs.dailyGoalMin} min goal · {Math.floor(stats.totalMinutes)} total minutes</p>
+              <p className="muted">{streak ? tr('keepGoing') : tr('listenStreak')}</p>
+              <p className="muted">{tr('todayWord')} {Math.floor(stats.days[today()] || 0)} of {prefs.dailyGoalMin} {tr('minGoal')} · {Math.floor(stats.totalMinutes)} {tr('totalMinutes')}</p>
             </div>
             <div className="card stat">
-              <h3><Icon name="trophy" size={18} /> Your achievements <button className="linklike" onClick={() => show('achievements')}>View all</button></h3>
+              <h3><Icon name="trophy" size={18} /> {tr('yourAchievements')} <button className="linklike" onClick={() => show('achievements')}>{tr('viewAll')}</button></h3>
               <div className="badges">{ACH.map(a => <div key={a.id} className={`hex ${a.prog(stats, prefs.dailyGoalMin) >= a.max ? '' : 'locked'}`} title={`${a.name} — ${a.rule}`}><Icon name={a.icon} size={22} /></div>)}</div>
             </div>
             <div className="card stat">
-              <h3>Next unlock</h3>
+              <h3>{tr('nextUnlock')}</h3>
               <div className="unlock-row">{VOICES.map(v => <span key={v.id} className={`unlock-face ${unlocked(v.id) ? 'open' : 'locked'} ${v.cls}`} title={`${v.short} — ${unlocked(v.id) ? 'unlocked' : unlockLabel(v.id)}`}>{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={18} />}</span>)}</div>
-              <p className="muted">{nextVoice ? `Next: ${nextVoice.short} — ${unlockLabel(nextVoice.id)}` : 'All characters unlocked. Nice work!'}</p>
-              <p className="muted">{stats.xp} XP · {Math.floor(stats.totalMinutes)} minutes listened</p>
-              <button className="btn primary small" onClick={() => show('rewards')}>View rewards</button>
+              <p className="muted">{nextVoice ? `${tr('nextWord')} ${nextVoice.short} — ${unlockLabel(nextVoice.id)}` : tr('allUnlocked')}</p>
+              <p className="muted">{stats.xp} XP · {Math.floor(stats.totalMinutes)} {tr('minutesListened')}</p>
+              <button className="btn primary small" onClick={() => show('rewards')}>{tr('viewRewards')}</button>
             </div>
           </div>
         </>}
 
         {view === 'library' && <>
-          <h1 className="page-title">My library</h1>
-          <p className="muted">Books stay on this device. Clearing browser data removes them; books do not sync between devices.</p>
+          <h1 className="page-title">{tr('navLibrary')}</h1>
+          <p className="muted">{tr('libraryNote')}</p>
           <div className="lib-tools">
-            <label>Sort <select value={sort} onChange={e => setSort(e.target.value as 'recent' | 'title')}><option value="recent">Recent</option><option value="title">Title</option></select></label>
-            <button className="btn secondary small" onClick={() => fileRef.current?.click()}><Icon name="plus" size={15} /> Add a book</button>
+            <label>{tr('sort')} <select value={sort} onChange={e => setSort(e.target.value as 'recent' | 'title')}><option value="recent">{tr('recent')}</option><option value="title">{tr('titleOpt')}</option></select></label>
+            <button className="btn secondary small" onClick={() => fileRef.current?.click()}><Icon name="plus" size={15} /> {tr('addBook')}</button>
           </div>
-          {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span>{uploadState.ratio < 1 && <button className="btn secondary small" style={{ marginLeft: 10 }} onClick={() => uploadAbortRef.current?.abort()}>Cancel</button>}</div>}
+          {uploadState && <div className="progress"><div className="bar"><span style={{ width: `${uploadState.ratio * 100}%` }} /></div><span>{uploadState.text}</span>{uploadState.ratio < 1 && <button className="btn secondary small" style={{ marginLeft: 10 }} onClick={() => uploadAbortRef.current?.abort()}>{tr('cancel')}</button>}</div>}
           {uploadError && <div className="error" role="alert">{uploadError}</div>}
           {previewJsx}
           {books.length === 0
-            ? <div className="empty"><p>No books yet. Add one, or try the sample.</p><div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}><button className="btn primary" onClick={() => fileRef.current?.click()}>Upload a book</button><button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> Try the sample</button></div></div>
+            ? <div className="empty"><p>{tr('emptyLibrary')}</p><div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}><button className="btn primary" onClick={() => fileRef.current?.click()}>{tr('uploadBook')}</button><button className="btn secondary" onClick={() => { openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }}><Icon name="play" size={15} /> {tr('trySample')}</button></div></div>
             : <div className="library-grid">{sortedBooks.map(b => {
               const total = b.chapters.reduce((a, c) => a + c.sentences.length, 0);
               const done = b.chapters.slice(0, b.pos?.chapter || 0).reduce((a, c) => a + c.sentences.length, 0) + (b.pos?.sentence || 0);
@@ -1090,23 +1149,23 @@ export default function Page() {
                 <div className="book-body">
                   {renamingId === b.id ? (
                     <div className="actions">
-                      <input type="text" value={renameValue} onChange={e => setRenameValue(e.target.value)} aria-label="New title" autoFocus onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLElement)?.click(); }} />
-                      <button className="btn primary small" onClick={async () => { const t = renameValue.trim(); if (t) { const nb = { ...b, title: t }; await db.books.update(b.id, { title: t }); setBooks(books.map(x => x.id === b.id ? nb : x)); } setRenamingId(null); }}>Save</button>
-                      <button className="btn secondary small" onClick={() => setRenamingId(null)}>Cancel</button>
+                      <input type="text" value={renameValue} onChange={e => setRenameValue(e.target.value)} aria-label={tr('newTitle')} autoFocus onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLElement)?.click(); }} />
+                      <button className="btn primary small" onClick={async () => { const t = renameValue.trim(); if (t) { const nb = { ...b, title: t }; await db.books.update(b.id, { title: t }); setBooks(books.map(x => x.id === b.id ? nb : x)); } setRenamingId(null); }}>{tr('save')}</button>
+                      <button className="btn secondary small" onClick={() => setRenamingId(null)}>{tr('cancel')}</button>
                     </div>
                   ) : deletingId === b.id ? (
                     <div className="actions">
-                      <span>Delete this book from this device?</span>
-                      <button className="btn danger-ghost small" autoFocus onClick={async () => { await db.books.delete(b.id); await db.positions.delete(b.id); await db.audioCache.where('key').startsWith(b.fileHash).delete(); setBooks(books.filter(x => x.id !== b.id)); if (current?.id === b.id) setCurrent(null); setDeletingId(null); }}>Delete</button>
-                      <button className="btn secondary small" onClick={() => setDeletingId(null)}>Cancel</button>
+                      <span>{tr('deleteBookQ')}</span>
+                      <button className="btn danger-ghost small" autoFocus onClick={async () => { await db.books.delete(b.id); await db.positions.delete(b.id); await db.audioCache.where('key').startsWith(b.fileHash).delete(); setBooks(books.filter(x => x.id !== b.id)); if (current?.id === b.id) setCurrent(null); setDeletingId(null); }}>{tr('delete')}</button>
+                      <button className="btn secondary small" onClick={() => setDeletingId(null)}>{tr('cancel')}</button>
                     </div>
                   ) : <>
-                    <strong>{b.title}</strong><br /><span className="muted">{b.format.toUpperCase()} · {pct}% read · {b.lastOpened ? new Date(b.lastOpened).toLocaleDateString() : ''}</span>
+                    <strong>{b.title}</strong><br /><span className="muted">{b.format.toUpperCase()} · {pct}% {tr('readWord')} · {b.lastOpened ? new Date(b.lastOpened).toLocaleDateString() : ''}</span>
                     <div className="prog"><span style={{ width: `${pct}%` }} /></div>
                     <div className="actions">
-                      <button className="btn primary small" onClick={() => openBook(b)}><Icon name="play" size={13} /> Open</button>
-                      <button className="btn secondary small" onClick={() => { setRenamingId(b.id); setRenameValue(b.title); }}>Rename</button>
-                      <button className="btn danger-ghost small" onClick={() => setDeletingId(b.id)}>Delete</button>
+                      <button className="btn primary small" onClick={() => openBook(b)}><Icon name="play" size={13} /> {tr('open')}</button>
+                      <button className="btn secondary small" onClick={() => { setRenamingId(b.id); setRenameValue(b.title); }}>{tr('rename')}</button>
+                      <button className="btn danger-ghost small" onClick={() => setDeletingId(b.id)}>{tr('delete')}</button>
                     </div>
                   </>}
                 </div>
@@ -1115,38 +1174,38 @@ export default function Page() {
         </>}
 
         {view === 'achievements' && <>
-          <h1 className="page-title">Achievements</h1>
+          <h1 className="page-title">{tr('achievementsTitle')}</h1>
           <div className="ach-grid">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
             <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
-            <p className="muted">{got ? 'Earned' : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
+            <p className="muted">{got ? tr('earned') : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
           </div>
         </>}
 
         {view === 'rewards' && <>
-          <h1 className="page-title">Rewards</h1>
+          <h1 className="page-title">{tr('rewardsTitle')}</h1>
           <div className="rewards-tabs" role="tablist" aria-label="Rewards and achievements" onKeyDown={e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); setRewardsTab(t => t === 'rewards' ? 'achievements' : 'rewards'); } }}>
-            <button role="tab" aria-selected={rewardsTab === 'rewards'} className={rewardsTab === 'rewards' ? 'active' : ''} onClick={() => setRewardsTab('rewards')}>Rewards</button>
-            <button role="tab" aria-selected={rewardsTab === 'achievements'} className={rewardsTab === 'achievements' ? 'active' : ''} onClick={() => setRewardsTab('achievements')}>Achievements</button>
+            <button role="tab" aria-selected={rewardsTab === 'rewards'} className={rewardsTab === 'rewards' ? 'active' : ''} onClick={() => setRewardsTab('rewards')}>{tr('rewardsTitle')}</button>
+            <button role="tab" aria-selected={rewardsTab === 'achievements'} className={rewardsTab === 'achievements' ? 'active' : ''} onClick={() => setRewardsTab('achievements')}>{tr('achievementsTitle')}</button>
           </div>
           {rewardsTab === 'achievements' ? (
             <div className="ach-grid" role="tabpanel" aria-label="Achievements">{ACH.map(a => { const got = a.prog(stats, prefs.dailyGoalMin) >= a.max; return (
               <div key={a.id} className={`ach ${got ? '' : 'locked'}`}><div className={`hex ${got ? '' : 'locked'}`}><Icon name={a.icon} size={22} /></div><strong>{a.name}</strong><p className="muted">{a.rule}</p>
-              <p className="muted">{got ? 'Earned' : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
+              <p className="muted">{got ? tr('earned') : `${a.prog(stats, prefs.dailyGoalMin)} of ${a.max}`}</p><div className="prog"><span style={{ width: `${a.prog(stats, prefs.dailyGoalMin) / a.max * 100}%` }} /></div></div>); })}
             </div>
           ) : (
-          <div className="card" role="tabpanel" aria-label="Rewards">
-            <p><strong>{stats.xp} XP</strong> · {Math.floor(stats.totalMinutes)} minutes listened · {stats.recallCorrect} recall answers correct</p>
+          <div className="card" role="tabpanel" aria-label={tr('rewardsTitle')}>
+            <p><strong>{stats.xp} XP</strong> · {Math.floor(stats.totalMinutes)} {tr('minutesListened')} · {stats.recallCorrect} {tr('recallAnswers')}</p>
             {VOICES.map(v => <div key={v.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--rule)' }}>
               <span className={`voice-face ${v.cls}`}>{unlocked(v.id) ? v.short.charAt(0) : <Icon name="lock" size={20} />}</span>
-              <span><strong>{v.name}</strong><br /><small className="muted">{unlocked(v.id) ? 'Unlocked' : `Locked — ${unlockLabel(v.id)}`}</small></span>
-              {unlocked(v.id) && <button className={`btn secondary small ${previewingId === v.id ? 'previewing' : ''}`} style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}><Icon name="play" size={13} /> {previewingId === v.id ? 'Playing preview' : 'Preview'}</button>}
+              <span><strong>{v.name}</strong><br /><small className="muted">{unlocked(v.id) ? tr('unlocked') : `${tr('lockedWord')} — ${unlockLabel(v.id)}`}</small></span>
+              {unlocked(v.id) && <button className={`btn secondary small ${previewingId === v.id ? 'previewing' : ''}`} style={{ marginLeft: 'auto' }} onClick={() => previewVoice(v.id)}><Icon name="play" size={13} /> {previewingId === v.id ? tr('playingPreview') : tr('preview')}</button>}
             </div>)}
           </div>
           )}
         </>}
 
         {view === 'settings' && <>
-          <h1 className="page-title">Settings</h1>
+          <h1 className="page-title">{tr('settingsTitle')}</h1>
           <form className="card form form-wide" onSubmit={e => e.preventDefault()}>
             {authIdentityState ? (
               <div className="account-card account-card-connected" role="status">
@@ -1154,48 +1213,49 @@ export default function Page() {
                   ? <img className="account-avatar" src={authIdentityState.avatarUrl} alt="" width="56" height="56" referrerPolicy="no-referrer" />
                   : <div className="account-avatar account-avatar-fallback">{(authIdentityState.name || authIdentityState.email || 'G').trim().charAt(0).toUpperCase()}</div>}
                 <div className="account-details">
-                  <div className="account-provider"><GoogleG size={18} /><span>Google account</span></div>
+                  <div className="account-provider"><GoogleG size={18} /><span>{tr('googleAccount')}</span></div>
                   <strong className="account-name">{authIdentityState.name}</strong>
                   <span className="account-email">{authIdentityState.email}</span>
                 </div>
-                <span className="account-state">Connected</span>
+                <span className="account-state">{tr('connected')}</span>
               </div>
             ) : (
               <div className="account-card account-card-guest" role="status">
-                <strong>No account connected</strong>
-                <span className="muted">Sign in with Google to sync progress across devices.</span>
+                <strong>{tr('noAccount')}</strong>
+                <span className="muted">{tr('syncProgress')}</span>
               </div>
             )}
             <div className="form-grid">
-              <label>Display name <input name="name" type="text" defaultValue={prefs.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== prefs.name) applyPrefs({ name: v }); }} /></label>
-              <label>What you read <select value={prefs.readKind} onChange={e => applyPrefs({ readKind: e.target.value })}><option value="fiction">Fiction</option><option value="non-fiction">Non-fiction</option><option value="textbooks">Textbooks</option><option value="research">Research papers</option><option value="reports">Reports</option></select></label>
-              <label>Preferred reading language <select value={prefs.language} onChange={e => applyPrefs({ language: e.target.value as Prefs['language'] })}><option value="en-IN">English</option><option value="hi-IN">Hindi</option></select></label>
-              <label>Daily goal minutes <select value={String(prefs.dailyGoalMin)} onChange={e => applyPrefs({ dailyGoalMin: Number(e.target.value) })}><option>5</option><option>10</option><option>20</option><option>30</option></select></label>
-              <label>Speed <select value={String(prefs.speed)} onChange={e => applyPrefs({ speed: Number(e.target.value) })}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
-              <label>Text size <select value={String(prefs.textScale)} onChange={e => applyPrefs({ textScale: Number(e.target.value) })}><option value="1">Standard</option><option value="1.15">Large</option><option value="1.35">Extra large</option></select></label>
-              <label>Reading font <select value={prefs.readingFont} onChange={e => applyPrefs({ readingFont: e.target.value as Prefs['readingFont'] })}><option value="serif">Serif</option><option value="sans">Sans (Atkinson Hyperlegible)</option></select></label>
-              <label>Highlight style <select value={prefs.highlight} onChange={e => applyPrefs({ highlight: e.target.value as Prefs['highlight'] })}><option value="both">Blush and underline</option><option value="blush">Blush only</option><option value="underline">Underline only</option></select></label>
-              <label>Theme <select value={prefs.theme} onChange={e => applyPrefs({ theme: e.target.value as Prefs['theme'] })}><option value="light">Light</option><option value="dark">Dark (night reading)</option><option value="system">Match device</option></select></label>
-              <label>Volume <input type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label="Volume" onChange={e => applyPrefs({ volume: Number(e.target.value) })} /></label>
+              <label>{tr('displayName')} <input name="name" type="text" defaultValue={prefs.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== prefs.name) applyPrefs({ name: v }); }} /></label>
+              <label>{tr('whatYouRead')} <select value={prefs.readKind} onChange={e => applyPrefs({ readKind: e.target.value })}><option value="fiction">{tr('optFiction')}</option><option value="non-fiction">{tr('optNonfiction')}</option><option value="textbooks">{tr('optTextbooks')}</option><option value="research">{tr('optResearch')}</option><option value="reports">{tr('optReports')}</option></select></label>
+              <label>{tr('prefLanguage')} <select value={prefs.language} onChange={e => applyPrefs({ language: e.target.value as Prefs['language'] })}><option value="en-IN">{tr('englishWord')}</option><option value="hi-IN">{tr('hindiWord')}</option></select></label>
+              <label>{tr('dailyGoal')} <select value={String(prefs.dailyGoalMin)} onChange={e => applyPrefs({ dailyGoalMin: Number(e.target.value) })}><option>5</option><option>10</option><option>20</option><option>30</option></select></label>
+              <label>{tr('speed')} <select value={String(prefs.speed)} onChange={e => applyPrefs({ speed: Number(e.target.value) })}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
+              <label>{tr('textSize')} <select value={String(prefs.textScale)} onChange={e => applyPrefs({ textScale: Number(e.target.value) })}><option value="0.85">{tr('optSmall')}</option><option value="1">{tr('optStandard')}</option><option value="1.15">{tr('optLarge')}</option><option value="1.35">{tr('optExtraLarge')}</option></select></label>
+              <label>{tr('readingFont')} <select value={prefs.readingFont} onChange={e => applyPrefs({ readingFont: e.target.value as Prefs['readingFont'] })}><option value="serif">{tr('optSerif')}</option><option value="sans">{tr('optSans')}</option></select></label>
+              <label>{tr('highlightStyle')} <select value={prefs.highlight} onChange={e => applyPrefs({ highlight: e.target.value as Prefs['highlight'] })}><option value="both">{tr('optBoth')}</option><option value="blush">{tr('optBlush')}</option><option value="underline">{tr('optUnderline')}</option></select></label>
+              <label>{tr('theme')} <select value={prefs.theme} onChange={e => applyPrefs({ theme: e.target.value as Prefs['theme'] })}><option value="light">{tr('optLight')}</option><option value="dark">{tr('optDark')}</option><option value="system">{tr('optDevice')}</option></select></label>
+              <label>{tr('volume')} <input type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label={tr('volume')} onChange={e => applyPrefs({ volume: Number(e.target.value) })} /></label>
+              <label>{tr('interfaceLanguage')} <select value={prefs.uiLanguage || 'en'} onChange={e => applyPrefs({ uiLanguage: e.target.value as UiLang })}>{UI_LANGS.map(l => <option key={l.code} value={l.code}>{l.native} ({l.label})</option>)}</select></label>
             </div>
-            <label className="check"><input type="checkbox" checked={prefs.reduceMotion} onChange={e => applyPrefs({ reduceMotion: e.target.checked })} /> Reduce motion</label>
-            <label className="check"><input type="checkbox" checked={prefs.recallOn} onChange={e => applyPrefs({ recallOn: e.target.checked })} /> Recall check after a session</label>
-            <label className="check"><input type="checkbox" checked={prefs.continuous} onChange={e => applyPrefs({ continuous: e.target.checked })} /> Continue to next chapter automatically</label>
-            <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> Preview all voices (demo switch for judges)</label>
-            <p className="fine">Changes save automatically. Listening allowance today: <strong>{allowance}</strong> (Basic voice is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. Your file stays on this device; sentences you listen to are sent to Sarvam to create audio, scanned pages you open are sent to Sarvam to read the text, and a few heard sentences may be sent to Sarvam 105B to create recall questions.</p>
+            <label className="check"><input type="checkbox" checked={prefs.reduceMotion} onChange={e => applyPrefs({ reduceMotion: e.target.checked })} /> {tr('reduceMotion')}</label>
+            <label className="check"><input type="checkbox" checked={prefs.recallOn} onChange={e => applyPrefs({ recallOn: e.target.checked })} /> {tr('recallAfter')}</label>
+            <label className="check"><input type="checkbox" checked={prefs.continuous} onChange={e => applyPrefs({ continuous: e.target.checked })} /> {tr('continuousChapter')}</label>
+            <label className="check"><input type="checkbox" checked={prefs.demo} onChange={e => applyPrefs({ demo: e.target.checked })} /> {tr('demoVoices')}</label>
+            <p className="fine">{tr('changesAuto')} Listening allowance today: <strong>{allowance}</strong> ({tr('basicVoice')} is unlimited). Audio cache on this device: <strong>{storageMb === null ? '…' : `${storageMb.toFixed(1)} MB`}</strong>. {tr('settingsFine')}</p>
             {authIdentityState
-              ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: 'Sign out?', message: 'Your books stay on this device unless you remove them below.', confirmLabel: 'Sign out', onConfirm: signOutAccount })}>Sign out</button>
+              ? <button className="btn secondary" type="button" onClick={() => askConfirm({ title: tr('signOutQ'), message: tr('signOutMsg'), confirmLabel: tr('signOut'), onConfirm: signOutAccount })}>{tr('signOut')}</button>
               : <GoogleSignInButton onClick={googleSignIn} />}
-            <button className="btn danger-ghost" type="button" onClick={clearData}>Remove my books &amp; progress from this device</button>
+            <button className="btn danger-ghost" type="button" onClick={clearData}>{tr('removeBooks')}</button>
             {!showDelete
-              ? <button className="btn danger-ghost" type="button" onClick={() => setShowDelete(true)}>Delete my account</button>
+              ? <button className="btn danger-ghost" type="button" onClick={() => setShowDelete(true)}>{tr('deleteAccount')}</button>
               : <div className="delete-box">
-                  <strong>Delete my account?</strong>
-                  <p className="muted">This removes your cloud data and the books on this device. Type <strong>delete</strong> to confirm. This cannot be undone.</p>
-                  <label>Type delete to confirm <input type="text" value={delText} onChange={e => setDelText(e.target.value)} autoFocus /></label>
+                  <strong>{tr('deleteAccountQ')}</strong>
+                  <p className="muted">{tr('deleteDesc')}</p>
+                  <label>{tr('typeDelete')} <input type="text" value={delText} onChange={e => setDelText(e.target.value)} autoFocus /></label>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button className="btn danger-ghost" type="button" disabled={delText.trim().toLowerCase() !== 'delete'} onClick={async () => { const r = await api('/api/me', { method: 'DELETE' }).catch(() => null); if (!r || !r.ok) { showToast('Account could not be deleted. Please try again.', 'error'); return; } setShowDelete(false); setDelText(''); await browserSupabase()?.auth.signOut(); await clearLocalData(); showToast('Account deleted. Local books removed from this device.'); }}>Delete my account</button>
-                    <button className="btn secondary" type="button" onClick={() => { setShowDelete(false); setDelText(''); }}>Cancel</button>
+                    <button className="btn danger-ghost" type="button" disabled={delText.trim().toLowerCase() !== 'delete'} onClick={async () => { const r = await api('/api/me', { method: 'DELETE' }).catch(() => null); if (!r || !r.ok) { showToast('Account could not be deleted. Please try again.', 'error'); return; } setShowDelete(false); setDelText(''); await browserSupabase()?.auth.signOut(); await clearLocalData(); showToast('Account deleted. Local books removed from this device.'); }}>{tr('deleteAccount')}</button>
+                    <button className="btn secondary" type="button" onClick={() => { setShowDelete(false); setDelText(''); }}>{tr('cancel')}</button>
                   </div>
                 </div>}
           </form>
@@ -1203,20 +1263,20 @@ export default function Page() {
 
         {view === 'reader' && current && <>
           <div className="reader-top">
-            <button className="btn secondary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); show('library' as View); }}><Icon name="book" size={14} /> Library</button>
-            <div className="reader-title"><h1 className="reader-h1">{current.title}</h1><span className="muted">{current.format.toUpperCase()} · {current.chapters.length} chapter(s) · ~{Math.max(1, Math.round(current.chapters.flatMap(c => c.sentences).reduce((a, s) => a + s.text.length, 0) / DUR_HINT))} min listening</span></div>
-            <select aria-label="Chapter" value={chapterIdx} onChange={e => { const ci = +e.target.value; stop(); setHasStarted(false); userScrolledRef.current = false; setUserScrolled(false); setChapterIdx(ci); setSentIdx(0); void savePos(current, ci, 0); }}>
+            <button className="btn secondary small" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); show('library' as View); }}><Icon name="book" size={14} /> {tr('libraryBack')}</button>
+            <div className="reader-title"><h1 className="reader-h1">{current.title}</h1><span className="muted">{current.format.toUpperCase()} · {current.chapters.length} {tr('chaptersWord')} · ~{Math.max(1, Math.round(current.chapters.flatMap(c => c.sentences).reduce((a, s) => a + s.text.length, 0) / DUR_HINT))} min listening</span></div>
+            <select aria-label={tr('chapterAria')} value={chapterIdx} onChange={e => { const ci = +e.target.value; stop(); setHasStarted(false); userScrolledRef.current = false; setUserScrolled(false); setChapterIdx(ci); setSentIdx(0); void savePos(current, ci, 0); }}>
               {current.chapters.map((c, i) => <option key={c.id} value={i}>{c.title}</option>)}
             </select>
-            <select aria-label="Text size" value={String(prefs.textScale)} onChange={e => persistPrefs({ ...prefs, textScale: Number(e.target.value) })}>
-              <option value="1">Standard text</option><option value="1.15">Large text</option><option value="1.35">Extra large text</option>
+            <select aria-label={tr('textSizeAria')} value={String(prefs.textScale)} onChange={e => persistPrefs({ ...prefs, textScale: Number(e.target.value) })}>
+              <option value="0.85">{tr('smallText')}</option><option value="1">{tr('standardText')}</option><option value="1.15">{tr('largeText')}</option><option value="1.35">{tr('extraLargeText')}</option>
             </select>
           </div>
           {!!(current.pendingPages?.length) && <div className="card">
-            <strong>Scanned pages</strong>
-            <p className="muted">{current.pendingPages.length} page(s) are scans. We read each one only when you reach it (Sarvam Document AI, needs a key):</p>
+            <strong>{tr('scannedTitle')}</strong>
+            <p className="muted">{tr('scannedNote').replace('{n}', String(current.pendingPages.length))}</p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {current.pendingPages.map(p => <button key={p} className="btn secondary small" disabled={ocrBusy === p} onClick={() => void ocrPage(p)}>{ocrBusy === p ? 'Reading…' : `Read scanned page ${p}`}</button>)}
+              {current.pendingPages.map(p => <button key={p} className="btn secondary small" disabled={ocrBusy === p} onClick={() => void ocrPage(p)}>{ocrBusy === p ? tr('readingEllipsis') : `${tr('readScannedPage')} ${p}`}</button>)}
             </div>
           </div>}
           <div className="reader-layout">
@@ -1229,7 +1289,7 @@ export default function Page() {
                   return paras.map((group, gi) => (
                     <p key={gi} className="reader-para">
                       {group.map(({ i, s }) => (
-                        <span key={s.id} role="button" aria-label={`Sentence ${i + 1}`} tabIndex={i === sentIdx ? 0 : -1} aria-current={hasStarted && sentIdx === i ? 'true' : undefined} className={`sent ${hasStarted && sentIdx === i ? 'current' : ''} ${failedSent === i ? 'failed' : ''} ${preparing && playing && sentIdx === i ? 'loading' : ''}`}
+                        <span key={s.id} role="button" aria-label={`${tr('sentenceWord')} ${i + 1}`} tabIndex={i === sentIdx ? 0 : -1} aria-current={hasStarted && sentIdx === i ? 'true' : undefined} className={`sent ${hasStarted && sentIdx === i ? 'current' : ''} ${failedSent === i ? 'failed' : ''} ${preparing && playing && sentIdx === i ? 'loading' : ''}`}
                           ref={el => { if (playing && !userScrolledRef.current && sentIdx === i && el) el.scrollIntoView({ block: 'center', behavior: prefs.reduceMotion || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }}
                           onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); }}
                           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, i); } }}>{s.text} </span>
@@ -1237,30 +1297,30 @@ export default function Page() {
                     </p>
                   ));
                 })()}
-                {!sentences.length && <p className="muted">No text yet — if this is a scan, use “Read scanned page” above.</p>}
+                {!sentences.length && <p className="muted">{tr('noTextYet')}</p>}
               </div>
             </article>
             <aside className="reader-side" aria-hidden="true"><div className="side-portrait"><HeroCharacterArt voiceId={prefs.voice} className="side-character" /></div><p>{voiceById(prefs.voice).short} · {voiceById(prefs.voice).desc}</p></aside>
           </div>
-          {userScrolled && playing && <button className="btn secondary small back-to-reading" onClick={scrollBackToSentence}>Back to reading position</button>}
+          {userScrolled && playing && <button className="btn secondary small back-to-reading" onClick={scrollBackToSentence}>{tr('backToReading')}</button>}
           <div className={`player card ${playerExpanded ? 'expanded' : ''}`}>
-            <button className="round" aria-label="Previous sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1)); }}><Icon name="skipBack" size={19} /></button>
-            <button className={`round play big ${preparing ? 'preparing' : ''}`} aria-busy={preparing || undefined} aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
-            <button className="round" aria-label="Next sentence" onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1)); }}><Icon name="skipFwd" size={19} /></button>
-            <div className="track grow" role="progressbar" aria-label="Reading progress" aria-valuemin={0} aria-valuemax={sentences.length || 0} aria-valuenow={Math.min(sentIdx, sentences.length)}><span style={{ width: `${sentences.length ? sentIdx / sentences.length * 100 : 0}%` }} /></div>
-            <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} min left</span>
-            {voiceMode === 'basic' && <span className="basic-chip" title="Browser voice — free and unlimited">Basic voice</span>}
-            <label className="p-optional">Speed <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
-            <select className="p-optional" aria-label="Voice" value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
-              {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ' (locked)'}</option>)}
+            <button className="round" aria-label={tr('prevSentence')} onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.max(0, sentIdx - 1)); }}><Icon name="skipBack" size={19} /></button>
+            <button className={`round play big ${preparing ? 'preparing' : ''}`} aria-busy={preparing || undefined} aria-label={playing ? tr('pause') : tr('play')} onClick={togglePlay}>{playing ? <Icon name="pause" size={22} /> : <Icon name="play" size={22} />}</button>
+            <button className="round" aria-label={tr('nextSentence')} onClick={() => { userScrolledRef.current = false; setUserScrolled(false); void playFrom(current, chapterIdx, Math.min(sentIdx + 1, sentences.length - 1)); }}><Icon name="skipFwd" size={19} /></button>
+            <div className="track grow" role="progressbar" aria-label={tr('progressAria')} aria-valuemin={0} aria-valuemax={sentences.length || 0} aria-valuenow={Math.min(sentIdx, sentences.length)}><span style={{ width: `${sentences.length ? sentIdx / sentences.length * 100 : 0}%` }} /></div>
+            <span className="time">{fmtTime(doneChars / DUR_HINT * 60)} / ~{fmtTime(totalChars / DUR_HINT * 60)} · ~{Math.max(0, Math.round((totalChars - doneChars) / DUR_HINT))} {tr('minLeft')}</span>
+            {voiceMode === 'basic' && <span className="basic-chip" title={tr('basicVoiceTitle')}>{tr('basicVoice')}</span>}
+            <label className="p-optional">{tr('speed')} <select value={String(prefs.speed)} onChange={e => { const sp = +e.target.value; persistPrefs({ ...prefs, speed: sp }); if (playing) void playFrom(current, chapterIdx, sentIdx); }}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
+            <select className="p-optional" aria-label={tr('voiceAria')} value={prefs.voice} onChange={e => { if (unlocked(e.target.value)) { persistPrefs({ ...prefs, voice: e.target.value }); if (playing) void playFrom(current, chapterIdx, sentIdx); } }}>
+              {VOICES.map(v => <option key={v.id} value={v.id} disabled={!unlocked(v.id)}>{v.short}{unlocked(v.id) ? '' : ` (${tr('lockedWord')})`}</option>)}
             </select>
-            <label className="p-optional">Volume <input className="vol" type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label="Volume" onChange={e => { const v = Number(e.target.value); persistPrefs({ ...prefs, volume: v }); setPlayerVolume(v); }} /></label>
-            <button className="round p-optional" aria-label="Toggle full screen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void document.documentElement.requestFullscreen?.().catch(() => {}); }}><Icon name="expand" size={18} /></button>
-            <button className="btn secondary small p-optional" onClick={() => void openRecall()}><Icon name="book" size={14} /> Recall check</button>
-            <button className="btn primary small p-optional" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>Done for today</button>
-            <button className="btn secondary small p-toggle" aria-expanded={playerExpanded} onClick={() => setPlayerExpanded(v => !v)}>{playerExpanded ? 'Less controls' : 'More controls'}</button>
+            <label className="p-optional">{tr('volume')} <input className="vol" type="range" min="0" max="1" step="0.05" value={prefs.volume ?? 1} aria-label={tr('volume')} onChange={e => { const v = Number(e.target.value); persistPrefs({ ...prefs, volume: v }); setPlayerVolume(v); }} /></label>
+            <button className="round p-optional" aria-label={tr('fullscreen')} onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); else void document.documentElement.requestFullscreen?.().catch(() => {}); }}><Icon name="expand" size={18} /></button>
+            <button className="btn secondary small p-optional" onClick={() => void openRecall()}><Icon name="book" size={14} /> {tr('recallCheck')}</button>
+            <button className="btn primary small p-optional" onClick={() => { stop(); void savePos(current, chapterIdx, sentIdx); showToast(`Done for today · ${Math.floor(stats.days[today()] || 0)} of ${prefs.dailyGoalMin} minutes`); show('home'); }}>{tr('doneToday')}</button>
+            <button className="btn secondary small p-toggle" aria-expanded={playerExpanded} onClick={() => setPlayerExpanded(v => !v)}>{playerExpanded ? tr('lessControls') : tr('moreControls')}</button>
           </div>
-          <p className="fine">Character voices play here when available; otherwise your browser’s voice plays free and unlimited, labelled “Basic voice” above. Sentences are voiced one at a time — replays are cached free. Keys: Space play/pause, ←/→ sentence, F full screen.</p>
+          <p className="fine">{tr('playerFine')}</p>
         </>}
         {view !== 'home' && view !== 'library' && view !== 'landing' && previewJsx}
       </main>
@@ -1268,41 +1328,41 @@ export default function Page() {
       {navOpen && <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
 
       <nav className="bottom-nav" aria-label="Mobile">
-        {([['home', 'home', 'Home'], ['library', 'book', 'Library'], ['achievements', 'trophy', 'Achievements'], ['rewards', 'gift', 'Rewards'], ['settings', 'settings', 'Settings']] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
+        {([['home', 'home', tr('navHome')], ['library', 'book', tr('navLibrary')], ['achievements', 'trophy', tr('navAchievements')], ['rewards', 'gift', tr('navRewards')], ['settings', 'settings', tr('navSettings')]] as [View, 'home' | 'book' | 'trophy' | 'gift' | 'settings', string][]).map(([v, icon, label]) => (
           <button key={v} className={view === v ? 'active' : ''} aria-current={view === v ? 'page' : undefined} onClick={() => show(v)}><Icon name={icon} size={20} /><span>{label}</span></button>
         ))}
       </nav>
 
       {showOnboarding && <div className="modal" role="dialog" aria-modal="true" aria-labelledby="obTitle" onKeyDown={modalKey(() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); })}>
         <div className="modal-card">
-          <h2 id="obTitle">Welcome to {APP_NAME}</h2>
-          <p className="muted">Three quick choices on one screen — skippable, and editable in Settings.</p>
+          <h2 id="obTitle">{tr('welcomeTo')} {APP_NAME}</h2>
+          <p className="muted">{tr('obIntro')}</p>
           <form onSubmit={e => { e.preventDefault(); const fd = new FormData(e.currentTarget); persistPrefs({ ...prefs, name: obName.trim() || String(fd.get('name') || prefs.name), voice: obVoice, dailyGoalMin: Number(fd.get('goal') || prefs.dailyGoalMin), onboardingDone: true }); setShowOnboarding(false); showToast('You’re all set. Try the sample chapter!'); }}>
-            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>What should we call you? <input name="name" type="text" value={obName || prefs.name} onChange={e => setObName(e.target.value)} autoFocus /></label>
-            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>Who should read to you?
-              <select aria-label="Voice" value={obVoice} onChange={e => setObVoice(e.target.value)}>{VOICES.slice(0, 2).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select><span className="muted">{voiceById(obVoice).desc}</span></label>
+            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>{tr('obNameQ')} <input name="name" type="text" value={obName || prefs.name} onChange={e => setObName(e.target.value)} autoFocus /></label>
+            <label style={{ display: 'grid', gap: 5, fontWeight: 600, marginBottom: 10 }}>{tr('obVoiceQ')}
+              <select aria-label={tr('voiceAria')} value={obVoice} onChange={e => setObVoice(e.target.value)}>{VOICES.slice(0, 2).map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select><span className="muted">{voiceById(obVoice).desc}</span></label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
-              <button type="button" className="btn secondary small" onClick={() => previewVoice(obVoice, false)}><Icon name="play" size={14} /> {previewingId === obVoice ? 'Playing preview…' : 'Preview voice'}</button>
-              <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontWeight: 600 }}>Read each day
-                <select name="goal" defaultValue={String(prefs.dailyGoalMin)}><option>5</option><option>10</option><option>20</option><option>30</option></select> min</label>
+              <button type="button" className="btn secondary small" onClick={() => previewVoice(obVoice, false)}><Icon name="play" size={14} /> {previewingId === obVoice ? tr('playingPreview') : tr('preview')}</button>
+              <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontWeight: 600 }}>{tr('obReadEachDay')}
+                <select name="goal" defaultValue={String(prefs.dailyGoalMin)}><option>5</option><option>10</option><option>20</option><option>30</option></select> {tr('obMin')}</label>
             </div>
             <div className="modal-actions" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button type="button" className="btn secondary" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); }}>Skip</button>
-              <button type="submit" className="btn primary">Start reading</button>
+              <button type="button" className="btn secondary" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); }}>{tr('skip')}</button>
+              <button type="submit" className="btn primary">{tr('obStart')}</button>
             </div>
           </form>
-          <button className="btn secondary small" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }} style={{ marginTop: 8 }}><Icon name="play" size={14} /> Try the sample chapter instead</button>
+          <button className="btn secondary small" onClick={() => { persistPrefs({ ...prefs, onboardingDone: true }); setShowOnboarding(false); openBook(sample); setTimeout(() => void playFrom(sample, 0, 0), 120); }} style={{ marginTop: 8 }}><Icon name="play" size={14} /> {tr('trySampleInstead')}</button>
           <GoogleSignInButton onClick={googleSignIn} className="small" style={{ marginTop: 8, marginLeft: 8 }} />
-          <p className="fine">Your books stay on this device. We only send the sentences you listen to, so they can be voiced.</p>
+          <p className="fine">{tr('obPrivacy')}</p>
         </div>
       </div>}
 
-      {recallQs && <div className="modal" role="dialog" aria-modal="true" aria-label="Recall check" onKeyDown={modalKey(() => setRecallQs(null))}>
+      {recallQs && <div className="modal" role="dialog" aria-modal="true" aria-label={tr('recallCheck')} onKeyDown={modalKey(() => setRecallQs(null))}>
         <div className="modal-card">
-          <h2>Remember this?</h2>
-          <p className="muted">Three quick questions from what you just heard. Wrong answers are never punished.</p>
+          <h2>{tr('recallTitle')}</h2>
+          <p className="muted">{tr('recallIntro')}</p>
           {recallIdx < recallQs.length ? <>
-            <p className="muted">Question {recallIdx + 1} of {recallQs.length}</p>
+            <p className="muted">{tr('questionWord')} {recallIdx + 1} of {recallQs.length}</p>
             <p style={{ fontSize: '1.1rem' }}>{recallQs[recallIdx].q}</p>
             {recallQs[recallIdx].options.map(o => {
               const picked = (recallQs[recallIdx] as any)._picked;
@@ -1311,9 +1371,9 @@ export default function Page() {
             })}
             {!!(recallQs[recallIdx] as any)._picked && recallQs[recallIdx].explanation && <p className="muted">{recallQs[recallIdx].explanation}</p>}
           </> : <>
-            <p><strong>{recallScore} of {recallQs.length} correct.</strong> Hearing that part again is free (cached).</p>
+            <p><strong>{recallScore} of {recallQs.length} correct.</strong> {tr('recallFree')}</p>
           </>}
-          <div className="modal-actions"><button className="btn secondary" autoFocus onClick={() => setRecallQs(null)}>Close</button></div>
+          <div className="modal-actions"><button className="btn secondary" autoFocus onClick={() => setRecallQs(null)}>{tr('recallClose')}</button></div>
         </div>
       </div>}
 
@@ -1322,7 +1382,7 @@ export default function Page() {
           <h2>{confirmState.title}</h2>
           <p className="muted">{confirmState.message}</p>
           <div className="modal-actions">
-            <button className="btn secondary" autoFocus onClick={() => setConfirmState(null)}>Cancel</button>
+            <button className="btn secondary" autoFocus onClick={() => setConfirmState(null)}>{tr('cancel')}</button>
             <button className="btn primary" onClick={async () => { const action = confirmState.onConfirm; setConfirmState(null); await action(); }}>{confirmState.confirmLabel}</button>
           </div>
         </div>
@@ -1331,7 +1391,7 @@ export default function Page() {
       {unlockToast && !playing && (
         <button className="unlock-toast" onClick={() => { const id = unlockToast; setUnlockToast(null); setPetals([0, 1, 2, 3, 4, 5, 6, 7]); setTimeout(() => setPetals([]), 900); playChime(); previewVoice(id); }}>
           {petals.map(i => <span key={i} className="petal-bit" style={{ marginLeft: `${(i - 3.5) * 18}px`, animationDelay: `${i * 40}ms` }} aria-hidden="true" />)}
-          {voiceById(unlockToast).name} unlocked — tap to preview
+          {voiceById(unlockToast).name} {tr('unlockSuffix')}
         </button>
       )}
 

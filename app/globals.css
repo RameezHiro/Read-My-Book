@@ -5,6 +5,8 @@
 :root[data-theme="dark"] .avatar{background:var(--indigo);color:var(--paper)}
 :root[data-theme="dark"] .error{background:#4A222B;border-color:#7D2A3A;color:#FFD9DE}
 :root[data-theme="dark"] .voice-face{color:#F4E9EA}
+:root[data-theme="dark"] .voice-card strong{color:var(--crimson)}
+:root[data-theme="dark"] .reader-side p{color:var(--sakura)}
 :root[data-theme="dark"] .v-girl{background:#5A2E38}:root[data-theme="dark"] .v-boy{background:#33305A}:root[data-theme="dark"] .v-mio{background:#5A4420}:root[data-theme="dark"] .v-kaito{background:#274434}
 :root[data-theme="dark"] .sent.failed{background:#4A222B;color:#FFD9DE}
 :root[data-theme="dark"] .skip-link{color:var(--paper)}
@@ -106,7 +108,7 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .subhead{margin-top:18px!important;font-family:"Source Serif 4",serif!important;font-size:1rem!important}
 /* voices */
 .voice-cards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.voice-card{display:flex;gap:12px;align-items:center;border:1px solid var(--rule);border-radius:var(--radius);padding:10px;text-align:left;background:var(--surface);width:100%;min-height:64px}
+.voice-card{display:flex;gap:12px;align-items:center;border:1px solid var(--rule);border-radius:var(--radius);padding:10px;text-align:left;background:var(--surface);color:var(--ink);width:100%;min-height:64px}
 .voice-card.selected{border-color:var(--crimson);background:var(--blush)}
 .voice-card.locked{opacity:.65}.voice-face{width:52px;height:52px;border-radius:10px;display:grid;place-items:center;font-size:1.5rem;flex:none}
 .v-girl{background:#f6cdd4}.v-boy{background:#d8d5ee}.v-mio{background:#fde3b8}.v-kaito{background:#cfe8d8}
@@ -262,6 +264,7 @@ button.previewing{border-color:var(--crimson);box-shadow:0 0 0 3px var(--blush)}
 /* Voice monogram tiles + previewing state */
 .voice-face{font-family:"Cormorant Garamond",Georgia,serif;font-weight:700;font-size:1.35rem;color:var(--crimson-deep)}
 .voice-card.previewing{border-color:var(--crimson);box-shadow:0 0 0 3px var(--blush)}
+.voice-wide{grid-column:span 2}
 .voice-card>span:nth-child(2){min-width:0}
 .side-face{width:72px;height:72px;font-size:2rem;margin:0 auto}
 /* Mobile Rewards/Achievements tabs (design.md 3 note) */
@@ -284,3 +287,17 @@ button.previewing{border-color:var(--crimson);box-shadow:0 0 0 3px var(--blush)}
 @keyframes petalBurst{to{transform:translateY(52px) rotate(220deg);opacity:0}}
 .toast .toast-x{background:none;border:0;color:inherit;margin-left:12px;font-size:1.15rem;min-width:32px;min-height:32px}
 @media(prefers-reduced-motion:reduce){.petal-bit{animation:none;opacity:0}.sent.loading,.round.play.preparing{animation:none}}
+/* Interface language picker (next to XP in the header) */
+.lang-wrap{position:relative;flex:none}
+.lang-btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 14px;border:1px solid var(--rule);border-radius:999px;background:var(--surface);color:var(--ink);font-weight:700;font-size:.85rem}
+.lang-btn:hover{border-color:var(--crimson);color:var(--crimson-deep)}
+.lang-backdrop{position:fixed;inset:0;width:100%;height:100%;background:transparent;border:0;z-index:44}
+.lang-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:45;min-width:224px;max-height:60vh;overflow:auto;background:var(--surface);border:1px solid var(--rule);border-radius:12px;box-shadow:0 12px 32px rgba(33,24,27,.18);padding:6px;display:grid;gap:2px}
+.lang-menu button{display:flex;align-items:center;gap:10px;min-height:44px;padding:9px 12px;border:0;border-radius:8px;background:none;color:var(--ink);text-align:left;width:100%}
+.lang-menu button:hover{background:var(--blush)}
+.lang-menu button.active{background:var(--blush);color:var(--crimson-deep);font-weight:700}
+.lang-menu small{color:var(--ink-soft);margin-left:auto;font-weight:400}
+.lang-check{color:var(--crimson);display:inline-flex;margin-left:2px}
+.lang-native{font-size:1rem}
+.landing-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bottom-nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
