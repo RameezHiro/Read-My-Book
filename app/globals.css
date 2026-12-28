@@ -8,7 +8,8 @@
 :root[data-theme="dark"] .voice-card strong{color:var(--crimson)}
 :root[data-theme="dark"] .reader-side p{color:var(--sakura)}
 @media(max-width:1099px){:root[data-theme="dark"] .hero-note,:root[data-theme="dark"] .hero-copy p{color:#E6E1E3;text-shadow:0 1px 8px rgba(0,0,0,.5)}}
-@media(max-width:1099px){:root[data-theme="dark"] .hero h1{color:var(--crimson);font-weight:800;text-shadow:0 1px 10px rgba(0,0,0,.45)}}
+@media(max-width:1099px){:root[data-theme="dark"] .hero h1{color:#BF6880;font-weight:800;text-shadow:0 1px 10px rgba(0,0,0,.45)}}
+@media(min-width:1100px){:root[data-theme="dark"] .hero h1{color:#A05078;font-weight:800;text-shadow:0 1px 10px rgba(0,0,0,.45)}}
 @media(max-width:1099px){:root:not([data-theme="dark"]) .hero h1{color:var(--crimson);font-weight:800;text-shadow:0 0 8px var(--paper),0 0 8px var(--paper),0 1px 2px var(--paper)}}
 /* Light mode, tablet/mobile: deep crimson (strong on paper) with a paper halo
    so it stays readable where it crosses the dark parts of the character art. */
@@ -78,7 +79,8 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .hero-bg{min-height:320px;overflow:visible}
 .hero-bg .hero-art-fallback{border:0;background:transparent}
 .hero-bg .hero-character-img{top:-64px;right:-28px;left:auto;height:372px;width:auto;max-width:none;padding:0;object-position:right top}
-@media(min-width:768px) and (max-width:1099px){.hero-bg{min-height:330px}.hero-bg .hero-character-img{top:-64px;right:-24px;height:400px}}
+@media(min-width:768px) and (max-width:1099px){.hero-bg{min-height:330px}.hero-bg .hero-character-img{top:-48px;right:-24px;height:480px}}
+@media(min-width:1100px){.hero-bg{min-height:420px}.hero-bg .hero-character-img{top:-48px;right:-24px;height:520px}}
 @media(max-width:767px){
   .hero{min-height:252px}
   .hero-copy{position:relative;z-index:1;justify-self:start;width:64%}
