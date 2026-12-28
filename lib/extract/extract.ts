@@ -1,5 +1,6 @@
 // Browser-side extractors (plan.md 8.2) — files never leave the device here.
-import type { Book, BookFormat } from '../types';
+import type { Book, BookFormat, LangCode } from '../types';
+import { SAMPLE_TEXTS } from '../sample-texts';
 import { cleanText, hashFile, splitSentences, toChapters, uid } from './cleanup';
 
 export interface RawChapter { title: string; paragraphs: string[]; }
@@ -292,27 +293,11 @@ export async function fileToBook(file: File, userId: string, onP: (p: Progress) 
   return { ...base, format, pendingPages, chapters };
 }
 
-/** Built-in guest sample (static text; Basic voice in demo, Sarvam when key set). */
-export function sampleBook(): Book {
-  const lines = [
-    'In a world where stories never truly end, there was a girl who found solace in the written word.',
-    'Books were more than just pages to her — they were windows, bridges, and sometimes, a second home.',
-    'And so, she read. Not because she had to, but because she wanted to.',
-    'Because in every story, she found a little piece of herself.',
-    'And perhaps, in the end... that was enough.',
-    'That evening, the rain tapped softly against the library window while she turned the last page.',
-    'She closed the book gently, smiled, and whispered: tomorrow, another story.',
-    // E-04: second half keeps the sample over a minute of listening, so finishing
-    // it credits real minutes (the original 7 sentences earned 0).
-    'The next morning she woke before the sun, made tea, and carried her book to the window seat.',
-    'Outside, the city was loud and hurried, but inside her story everything moved at the pace of turning pages.',
-    'She met a traveller who collected lost letters, and a lighthouse keeper who feared the dark.',
-    'Each character carried something unfinished, and she found she was carrying those small unfinished things too.',
-    'By noon the tea had gone cold, and she did not mind at all.',
-    'Stories, she decided, were a kind of company — quiet, patient, and entirely her own.',
-    'And when the last page of that volume finally came, she sat for a while in the silence it left behind.',
-    'Then she reached for the next book on the shelf, and the small, brave habit began again.',
-  ];
-  return { id: 'sample', userId: 'guest', title: 'The Girl Who Read', format: 'sample', fileHash: 'sample', createdAt: 0, lastOpened: 0,
-    chapters: [{ id: 's1', title: 'Chapter 1', order: 0, sentences: lines.map((text, i) => ({ id: 'ss' + i, text, lang: 'en-IN' as const, chars: text.length })) }] };
+/** Built-in guest sample, localized per language (lib/sample-texts.ts).
+ *  Static Sarvam clips live in public/sample-audio/<lang>/<gender>/NN.mp3. */
+export function sampleBook(lang: LangCode = 'en-IN'): Book {
+  const t = SAMPLE_TEXTS[lang] || SAMPLE_TEXTS['en-IN'];
+  return { id: 'sample', userId: 'guest', title: t.title, format: 'sample', fileHash: 'sample', createdAt: 0, lastOpened: 0,
+    chapters: [{ id: 's1', title: t.title, order: 0, sentences: t.lines.map((text, i) => ({ id: 'ss' + i, text, lang, chars: text.length, ...(i === 0 ? { para: true } : {}) })) }] };
 }
+

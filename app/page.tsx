@@ -7,7 +7,8 @@ import { fetchTts, fetchSampleAudio, speakSentence, prefetchOneAhead, pickBrowse
 import { UI_LANGS, translate, isUiLang, type UiLang } from '@/lib/i18n';
 import { api, authIdentity, browserSupabase, restoreBrowserSession, supabaseConfigured, type AuthIdentity } from '@/lib/supabase-browser';
 import { VOICES, voiceById } from '@/lib/voices';
-import type { Book, Prefs } from '@/lib/types';
+import { LANG_ORDER, langToUi } from '@/lib/sample-texts';
+import type { Book, LangCode, Prefs } from '@/lib/types';
 import { DEFAULT_PREFS } from '@/lib/types';
 import { APP_NAME } from '@/lib/brand';
 import Icon, { GoogleG } from '@/components/icons';
@@ -245,7 +246,7 @@ export default function Page() {
   const applyPrefs = (patch: Partial<Prefs>) => {
     const np: Prefs = { ...prefs, ...patch, onboardingDone: true };
     persistPrefs(np);
-    void api('/api/me', { method: 'PATCH', body: JSON.stringify({ language: np.language, voice_id: np.voice, speed: np.speed, daily_goal_min: np.dailyGoalMin, recall_on: np.recallOn, continuous: np.continuous }) }).catch(() => {});
+    void api('/api/me', { method: 'PATCH', body: JSON.stringify({ language: np.language, voice_id: np.voice, speed: np.speed, daily_goal_min: np.dailyGoalMin, recall_on: np.recallOn, continuous: np.continuous, sample_narrator: np.sampleNarrator }) }).catch(() => {});
   };
 
   const unlocked = useCallback((vId: string) => {
@@ -366,7 +367,8 @@ export default function Page() {
         // SRV-007: sync durable preferences/progress instead of ignoring server data.
         const pr = d.preferences?.preferences;
         if (pr) applyPrefs({
-          language: pr.language === 'hi-IN' ? 'hi-IN' : 'en-IN',
+          language: (LANG_ORDER as string[]).includes(pr.language) ? (pr.language as LangCode) : prefsRef.current.language,
+          sampleNarrator: pr.sample_narrator === 'male' ? 'male' : 'female',
           voice: typeof pr.voice_id === 'string' ? pr.voice_id : prefsRef.current.voice,
           speed: typeof pr.speed === 'number' ? pr.speed : prefsRef.current.speed,
           dailyGoalMin: typeof pr.daily_goal_min === 'number' ? pr.daily_goal_min : prefsRef.current.dailyGoalMin,
@@ -502,7 +504,7 @@ export default function Page() {
     // prefetch exactly one ahead (plan.md 10.1.3) — sample uses static clips, no paid prefetch
     if (book.id !== 'sample') prefetchOneAhead(userId, sents[si + 1]?.text, voice, sent.lang, livePrefs.demo);
     // SRV-001: sample book plays pre-generated Sarvam clips (works for guests, no API cost)
-    const sampleBlob = book.id === 'sample' ? await fetchSampleAudio(voice.gender, si).catch(() => null) : null;
+    const sampleBlob = book.id === 'sample' ? await fetchSampleAudio(livePrefs.language, livePrefs.sampleNarrator, si).catch(() => null) : null;
     const tts = sampleBlob
       ? { blob: sampleBlob, status: 200 }
       : await fetchTts(userId, sent.text, voice, sent.lang, livePrefs.demo).catch(() => ({ blob: null, status: 0 } as { blob: Blob | null; status: number; message?: string }));
@@ -900,7 +902,16 @@ export default function Page() {
 
   const goPage = async (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileRef.current?.click(); } };
 
-  const sample = useMemo(() => sampleBook(), []);
+  const sample = useMemo(() => sampleBook(prefs.language), [prefs.language]);
+
+  // Keep an open sample in sync when the reading language changes elsewhere (Settings).
+  useEffect(() => {
+    if (current?.id === 'sample' && current.chapters[0]?.sentences[0]?.lang !== prefs.language) {
+      stop(); setPlaying(false); setHasStarted(false); setSentIdx(0); setChapterIdx(0);
+      setCurrent(sampleBook(prefs.language));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefs.language]);
 
   const tr = (k: string) => translate(isUiLang(prefs.uiLanguage || 'en') ? (prefs.uiLanguage as UiLang) : 'en', k);
 
@@ -1093,6 +1104,17 @@ export default function Page() {
 
             <div className="card reader-preview">
               <div className="rp-head"><strong className="crimson"><Icon name="book" size={16} /> {tr('reading')}</strong><span>{tr('sampleChapterLabel')}</span></div>
+              <div className="sample-controls">
+                <label>Language
+                  <select aria-label="Sample language" value={prefs.language} onChange={e => { const v = e.target.value as LangCode; stop(); setPlaying(false); applyPrefs({ language: v }); if (isSampleCurrent) { setHasStarted(false); setSentIdx(0); setChapterIdx(0); setCurrent(sampleBook(v)); } }}>
+                    {LANG_ORDER.map(code => { const ui = UI_LANGS.find(l => l.code === langToUi(code)); return <option key={code} value={code}>{ui ? `${ui.native} · ${ui.label}` : code}</option>; })}
+                  </select>
+                </label>
+                <span className="narrator-toggle" role="group" aria-label="Narrator">
+                  <button type="button" className={prefs.sampleNarrator === 'female' ? 'active' : ''} aria-pressed={prefs.sampleNarrator === 'female'} onClick={() => { applyPrefs({ sampleNarrator: 'female' }); if (playing && isSampleCurrent) void playFrom(sample, chapterIdx, sentIdx); }}>Female narrator</button>
+                  <button type="button" className={prefs.sampleNarrator === 'male' ? 'active' : ''} aria-pressed={prefs.sampleNarrator === 'male'} onClick={() => { applyPrefs({ sampleNarrator: 'male' }); if (playing && isSampleCurrent) void playFrom(sample, chapterIdx, sentIdx); }}>Male narrator</button>
+                </span>
+              </div>
               <div className={`sample-text hl-${prefs.highlight}`}>
                 {sample.chapters[0].sentences.map((s, i) => (
                   <span key={s.id} tabIndex={i === 0 ? 0 : -1} aria-current={isSampleCurrent && chapterIdx === 0 && sentIdx === i ? 'true' : undefined} className={`sent ${isSampleCurrent && chapterIdx === 0 && sentIdx === i && hasStarted ? 'current' : ''} ${preparing && isSampleCurrent && sentIdx === i ? 'loading' : ''}`}
@@ -1224,7 +1246,7 @@ export default function Page() {
             <div className="form-grid">
               <label>{tr('displayName')} <input name="name" type="text" defaultValue={prefs.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== prefs.name) applyPrefs({ name: v }); }} /></label>
               <label>{tr('whatYouRead')} <select value={prefs.readKind} onChange={e => applyPrefs({ readKind: e.target.value })}><option value="fiction">{tr('optFiction')}</option><option value="non-fiction">{tr('optNonfiction')}</option><option value="textbooks">{tr('optTextbooks')}</option><option value="research">{tr('optResearch')}</option><option value="reports">{tr('optReports')}</option></select></label>
-              <label>{tr('prefLanguage')} <select value={prefs.language} onChange={e => applyPrefs({ language: e.target.value as Prefs['language'] })}><option value="en-IN">{tr('englishWord')}</option><option value="hi-IN">{tr('hindiWord')}</option></select></label>
+              <label>{tr('prefLanguage')} <select value={prefs.language} onChange={e => { stop(); setPlaying(false); applyPrefs({ language: e.target.value as Prefs['language'] }); }}>{LANG_ORDER.map(code => { const ui = UI_LANGS.find(l => l.code === langToUi(code)); return <option key={code} value={code}>{ui ? `${ui.native} · ${ui.label}` : code}</option>; })}</select></label>
               <label>{tr('dailyGoal')} <select value={String(prefs.dailyGoalMin)} onChange={e => applyPrefs({ dailyGoalMin: Number(e.target.value) })}><option>5</option><option>10</option><option>20</option><option>30</option></select></label>
               <label>{tr('speed')} <select value={String(prefs.speed)} onChange={e => applyPrefs({ speed: Number(e.target.value) })}><option>0.8</option><option>1</option><option>1.2</option><option>1.5</option></select></label>
               <label>{tr('textSize')} <select value={String(prefs.textScale)} onChange={e => applyPrefs({ textScale: Number(e.target.value) })}><option value="0.85">{tr('optSmall')}</option><option value="1">{tr('optStandard')}</option><option value="1.15">{tr('optLarge')}</option><option value="1.35">{tr('optExtraLarge')}</option></select></label>

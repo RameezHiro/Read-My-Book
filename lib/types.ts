@@ -1,7 +1,9 @@
 import type { UiLang } from './i18n';
 
 export type BookFormat = 'pdf' | 'epub' | 'docx' | 'txt' | 'image';
-export interface Sentence { id: string; text: string; lang: 'en-IN' | 'hi-IN'; chars: number; /** UI-001: first sentence of a paragraph (older saved books omit it). */ para?: boolean; }
+/** Sarvam BCP-47 language codes (Odia is od-IN). Mirrored in lib/sample-texts.ts LANG_ORDER. */
+export type LangCode = 'en-IN' | 'hi-IN' | 'mr-IN' | 'bn-IN' | 'gu-IN' | 'pa-IN' | 'od-IN' | 'ml-IN' | 'kn-IN' | 'ta-IN' | 'te-IN';
+export interface Sentence { id: string; text: string; lang: LangCode; chars: number; /** UI-001: first sentence of a paragraph (older saved books omit it). */ para?: boolean; }
 export interface Chapter { id: string; title: string; order: number; sentences: Sentence[]; }
 export interface Book {
   id: string; userId: string; title: string; format: BookFormat | 'sample';
@@ -22,7 +24,7 @@ export interface VoicePreset {
   unlockMin?: number; unlockDays?: number; minRecall?: number;
 }
 export interface Prefs {
-  name: string; readKind: string; language: 'en-IN' | 'hi-IN'; voice: string;
+  name: string; readKind: string; language: LangCode; voice: string; sampleNarrator: 'female' | 'male';
   speed: number; dailyGoalMin: number; recallOn: boolean; textScale: number; demo: boolean; onboardingDone: boolean;
   theme: 'system' | 'light' | 'dark'; volume: number; reduceMotion: boolean;
   readingFont: 'serif' | 'sans'; highlight: 'blush' | 'underline' | 'both';
@@ -34,7 +36,7 @@ export interface Prefs {
   smallDefaultMigrated?: boolean;
 }
 export const DEFAULT_PREFS: Prefs = {
-  name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'hana',
+  name: 'Reader', readKind: 'fiction', language: 'en-IN', voice: 'hana', sampleNarrator: 'female',
   speed: 1, dailyGoalMin: 5, recallOn: true, textScale: 0.85, demo: false, onboardingDone: false,
   theme: 'light', volume: 1, reduceMotion: false, readingFont: 'serif', highlight: 'both', continuous: false, uiLanguage: 'en',
 };

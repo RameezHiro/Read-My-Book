@@ -56,10 +56,9 @@ async function fetchTtsInner(userId: string, text: string, voice: VoicePreset, l
 }
 /** SRV-001: pre-generated Sarvam clips for the sample book (public/sample-audio).
  *  Guests hear a real character voice with no account and no per-play API cost. */
-export async function fetchSampleAudio(gender: string, sentenceIndex: number): Promise<Blob | null> {
-  const dir = gender === 'male' ? 'ren' : 'hana';
+export async function fetchSampleAudio(lang: string, gender: 'female' | 'male', sentenceIndex: number): Promise<Blob | null> {
   const n = String(sentenceIndex + 1).padStart(2, '0');
-  const r = await fetch(`/sample-audio/${dir}/${n}.mp3`);
+  const r = await fetch(`/sample-audio/${lang}/${gender}/${n}.mp3`);
   if (!r.ok) return null;
   return r.blob();
 }
@@ -86,7 +85,8 @@ export function pickBrowserVoice(preset: VoicePreset, lang: string): SpeechSynth
   if (!('speechSynthesis' in window)) return null;
   const vs = speechSynthesis.getVoices();
   if (!vs.length) return null;
-  const want = lang === 'hi-IN' ? /hi[-_]/i : /^en/i;
+  const prefix = (lang || 'en').split('-')[0];
+  const want = prefix === 'od' ? /^(or|od)[-_]/i : new RegExp(`^${prefix}[-_]`, 'i');
   const pool = vs.filter(x => want.test(x.lang));
   const candidates = pool.length ? pool : vs;
   const isFemale = (name: string) => FEMALE_HINT.test(name);

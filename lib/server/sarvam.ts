@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { LANG_ORDER } from '../sample-texts';
 import { voiceById } from '../voices';
 
 // Server-only Sarvam clients. Key never leaves the server (plan.md 6–7, 16).
@@ -11,7 +12,7 @@ export async function sarvamTts(text: string, voicePreset: string, lang: string)
   const r = await fetch('https://api.sarvam.ai/text-to-speech', {
     method: 'POST', headers: H(),
     body: JSON.stringify({
-      inputs: [text], target_language_code: lang === 'hi-IN' ? 'hi-IN' : 'en-IN',
+      inputs: [text], target_language_code: LANG_ORDER.includes(lang as never) ? lang : 'en-IN',
       speaker: v.speaker, pitch: v.pitch, temperature: v.temperature,
       model: 'bulbul:v4-flash', enable_preprocessing: true,
     }),

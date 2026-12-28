@@ -1,3 +1,4 @@
+import { LANG_ORDER } from '../sample-texts';
 import { VOICES } from '../voices';
 import { supabaseAdmin } from './auth';
 
@@ -34,7 +35,8 @@ export function longestStreak(days: Record<string, number>, goalMin = 5) {
 export function sanitizePrefs(body: any): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (!body || typeof body !== 'object') return out;
-  if (body.language === 'en-IN' || body.language === 'hi-IN') out.language = body.language;
+  if (typeof body.language === 'string' && (LANG_ORDER as string[]).includes(body.language)) out.language = body.language;
+  if (body.sample_narrator === 'female' || body.sample_narrator === 'male') out.sample_narrator = body.sample_narrator;
   if (typeof body.voice_id === 'string' && /^[a-z_]+$/.test(body.voice_id) && body.voice_id.length <= 32) out.voice_id = body.voice_id;
   if (typeof body.speed === 'number' && Number.isFinite(body.speed)) out.speed = Math.min(2, Math.max(0.5, body.speed));
   if (typeof body.daily_goal_min === 'number' && Number.isFinite(body.daily_goal_min)) out.daily_goal_min = Math.min(120, Math.max(1, Math.round(body.daily_goal_min)));
