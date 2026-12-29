@@ -25,6 +25,12 @@ Built for the **Sarvam Year-End Hackathon** · Resolution 01: *Read more books a
 
 </div>
 
+## Demo
+
+![Read My Book demo](docs/demo/read-my-book-demo-launch-video-enhanced.mp4)
+
+▶️ **[Watch the demo video](docs/demo/read-my-book-demo-launch-video-enhanced.mp4)** (2 min 08 s) — or open [the live app](https://read-my-book-plum.vercel.app/) and press play on the sample chapter; no account needed.
+
 ## Overview
 
 Many people own more books than they can sit down and read. **Read My Book** turns a document you already have into a listen-along audiobook inside the browser:
