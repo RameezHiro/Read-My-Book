@@ -27,7 +27,10 @@ Built for the **Sarvam Year-End Hackathon** · Resolution 01: *Read more books a
 
 ## Demo
 
-![Read My Book demo](docs/demo/read-my-book-demo-launch-video-enhanced.mp4)
+<video width="720" controls preload="metadata" poster="docs/screenshots/home-desktop.png">
+  <source src="docs/demo/read-my-book-demo-launch-video-enhanced.mp4" type="video/mp4">
+  Your browser does not support HTML5 video. <a href="docs/demo/read-my-book-demo-launch-video-enhanced.mp4">Download the demo (MP4, 2 min 08 s)</a>.
+</video>
 
 ▶️ **[Watch the demo video](docs/demo/read-my-book-demo-launch-video-enhanced.mp4)** (2 min 08 s) — or open [the live app](https://read-my-book-plum.vercel.app/) and press play on the sample chapter; no account needed.
 
