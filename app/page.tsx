@@ -985,7 +985,13 @@ export default function Page() {
             <button key={v} className={`nav-item ${view === v ? 'active' : ''}`} aria-current={view === v ? 'page' : undefined} onClick={() => show(v)}><Icon name={icon} size={18} /> {label}{v === 'library' && <span className="count">{books.length}</span>}</button>
           ))}
         </nav>
-        <div className="side-art" aria-hidden="true"><p>{tr('sideQuote')}</p></div>
+        <div className="side-art" aria-hidden="true">
+          <div className="side-art-img-wrap">
+            <img className="side-art-light" src="/sidebar/dark.png" alt="" width="1024" height="1536" loading="lazy" decoding="async" />
+            <img className="side-art-dark" src="/sidebar/dark.png" alt="" width="1024" height="1536" loading="lazy" decoding="async" />
+          </div>
+          <p>{tr('sideQuote')}</p>
+        </div>
         <div className="privacy-note">{tr('privacyNote')}</div>
       </aside>
 

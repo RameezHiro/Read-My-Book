@@ -50,6 +50,14 @@ button,input,select{font:inherit}button{cursor:pointer}:focus-visible{outline:2p
 .nav-item:hover{background:var(--blush)}.nav-item.active{background:var(--blush);color:var(--crimson-deep)}
 .count{background:var(--crimson);color:#fff;border-radius:999px;padding:0 8px;font-size:.75rem;margin-left:auto}
 .side-art{margin-top:auto;text-align:center;border-top:1px solid var(--rule);padding-top:14px}.pagoda{font-size:2.6rem}.side-art p{font-style:italic;color:var(--ink-soft);font-size:.85rem}
+/* Desktop sidebar artwork (light/dark variants from /images, served from /public/sidebar) */
+.side-art-img-wrap{margin:0 -18px 10px;overflow:hidden;position:relative;z-index:0}
+.sidebar nav,.side-art p,.privacy-note{position:relative;z-index:1}
+.side-art-img-wrap img{width:129%;max-width:none;height:auto;display:block;margin-left:0}
+.side-art-img-wrap img.side-art-dark{display:none}
+:root[data-theme="dark"] .side-art-img-wrap img.side-art-dark{display:block}
+:root[data-theme="dark"] .side-art-img-wrap img.side-art-light{display:none}
+@media(max-width:1099px){.side-art-img-wrap{display:none}}
 .privacy-note{font-size:.72rem;color:var(--ink-soft);border-top:1px solid var(--rule);padding-top:10px}
 main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
@@ -63,6 +71,7 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:10px;align-items:center;padding:4px 0 10px;position:relative;overflow:visible}
 .topbar{position:relative;z-index:2}
 .hero>*{min-width:0}
+.hero-copy{position:relative;z-index:2}
 .hero h1{font-family:"Cormorant Garamond",Georgia,serif;font-size:clamp(1.8rem,4.5vw,3.4rem);line-height:1.08;margin:.1em 0;overflow-wrap:break-word}.hero h1 em{font-style:italic}
 .hero-copy p{font-size:1.05rem;max-width:42ch}
 .hero-cta{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 6px}.hero-note{color:var(--ink-soft);font-size:.85rem}
@@ -76,7 +85,7 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .hero-character.is-female img:first-of-type,.hero-character.is-male img:last-of-type{opacity:1}
 /* Home hero: character is a large decorative background piece bleeding off the
    top-right (reference/desktop.png), not a boxed thumbnail. No border/fill. */
-.hero-bg{min-height:320px;overflow:visible}
+.hero-bg{min-height:320px;overflow:visible;position:relative;z-index:0}
 .hero-bg .hero-art-fallback{border:0;background:transparent}
 .hero-bg .hero-character-img{top:-64px;right:-28px;left:auto;height:372px;width:auto;max-width:none;padding:0;object-position:right top}
 @media(min-width:768px) and (max-width:1099px){.hero-bg{min-height:330px}.hero-bg .hero-character-img{top:-48px;right:4px;height:470px}}
@@ -109,6 +118,7 @@ main{padding:22px 28px 90px;max-width:1280px;width:100%;margin:0 auto}
 .card h2,.card h3{font-family:"Cormorant Garamond",serif;margin:.1em 0 .6em}.card h2{font-size:1.5rem}.card h3{font-size:1.25rem}
 .spark{color:var(--crimson)}
 .grid-2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px}.grid-4{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.grid-2 .card{position:relative;z-index:2}
 /* Home stat sections are separated by space + a rule, not identical cards (design.md 7) */
 .grid-4 .card{background:none;border:0;border-top:1px solid var(--rule);border-radius:0;padding:16px 2px 0;box-shadow:none}
 .continue-card{display:flex;justify-content:space-between;align-items:center;gap:14px;background:var(--blush);border:1px solid var(--rule);border-radius:var(--radius);padding:14px 18px;margin-bottom:18px}
@@ -318,6 +328,16 @@ button.previewing{border-color:var(--crimson);box-shadow:0 0 0 3px var(--blush)}
 .sample-short{display:none}
 @media(max-width:1099px){.sample-full{display:none}.sample-short{display:inline}}
 .bottom-nav button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+/* Desktop sidebar: lift art + quote directly under the nav (no bottom
+   anchoring, tighter spacing) so they are visible without scrolling. */
+@media(min-width:1100px){
+  .sidebar{gap:8px;padding:16px 18px}
+  .brand{font-size:1.25rem}
+  .nav-item{font-size:1rem;padding:8px 14px;min-height:38px}
+  .side-art{margin-top:-8px;padding-top:0}
+  .side-art-img-wrap{margin-bottom:4px}
+  .side-art p{margin:4px 0 0}
+}
 /* Mobile topbar fit: keep XP + profile on screen (upload button removed from
    the topbar entirely — hero/library upload actions already exist below). */
 @media(max-width:767px){
