@@ -48,4 +48,4 @@ export function supabaseAdmin() {
   if (!url || !key) return null;
   return createClient(url, key, { auth: { persistSession: false } });
 }
-export const sarvamConfigured = () => !!process.env.SARVAM_API_KEY && process.env.PAID_APIS_ENABLED !== 'false';
+export const sarvamConfigured = () => !!(process.env.SARVAM_API_KEY_PRIMARY || process.env.SARVAM_API_KEY_SECONDARY || process.env.SARVAM_API_KEY) && process.env.PAID_APIS_ENABLED !== 'false';

@@ -2,20 +2,132 @@ import JSZip from 'jszip';
 import { LANG_ORDER } from '../sample-texts';
 import { voiceById } from '../voices';
 
-// Server-only Sarvam clients. Key never leaves the server (plan.md 6–7, 16).
-const KEY = () => process.env.SARVAM_API_KEY || '';
-const H = () => ({ 'api-subscription-key': KEY(), 'Content-Type': 'application/json' });
+// Server-only Sarvam client with dual-key failover. Keys never leave the server,
+// are never logged, and never reach frontend code (plan.md 6–7, 16).
+//
+// Env: SARVAM_API_KEY_PRIMARY (falls back to legacy SARVAM_API_KEY) and
+// SARVAM_API_KEY_SECONDARY. Either may be absent; at least one must be set for
+// paid features. One attempt per key per request; no streaming endpoints are
+// used (responses are complete JSON before anything reaches the client), so
+// failover always happens before the first byte is sent downstream.
+
+type Slot = 'PRIMARY' | 'SECONDARY';
+interface KeySlot { slot: Slot; key: string }
+
+function sarvamKeys(): KeySlot[] {
+  const primary = (process.env.SARVAM_API_KEY_PRIMARY || process.env.SARVAM_API_KEY || '').trim();
+  const secondary = (process.env.SARVAM_API_KEY_SECONDARY || '').trim();
+  const keys: KeySlot[] = [];
+  if (primary) keys.push({ slot: 'PRIMARY', key: primary });
+  if (secondary) keys.push({ slot: 'SECONDARY', key: secondary });
+  return keys;
+}
+
+export const sarvamConfiguredServer = () => sarvamKeys().length > 0;
+
+// In-memory cooldown per slot (per server instance; Vercel instances do not
+// share it — documented limitation, no DB needed). Set on quota/auth failures,
+// cleared on success. Cooled slots are skipped only when another key exists.
+const cooldownUntil = new Map<Slot, number>();
+const COOLDOWN_MS = 60_000;
+export function _resetSarvamStateForTests() { cooldownUntil.clear(); }
+
+function orderedKeys(): KeySlot[] {
+  const keys = sarvamKeys();
+  if (keys.length < 2) return keys;
+  const now = Date.now();
+  const ready = keys.filter(k => (cooldownUntil.get(k.slot) || 0) <= now);
+  return ready.length ? ready : keys;
+}
+
+function isRetryableStatus(status: number, bodyText = ''): boolean {
+  if (status === 429 || status === 401 || status === 500 || status === 502 || status === 503 || status === 504) return true;
+  // 403 only when it looks account/key-specific (quota, subscription, permission
+  // on this key) — a generic forbidden from a bad request shape must not burn key 2.
+  if (status === 403) return /quota|credit|permission|subscription|api.?key|insufficient/i.test(bodyText);
+  return false;
+}
+
+export class SarvamUpstreamError extends Error {
+  status: number;
+  constructor(status: number, message = 'upstream') { super(message); this.status = status; }
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Shared failover request: tries PRIMARY, falls back to SECONDARY only on
+ * retryable failures (429/401/5xx/network/timeout/key-specific 403) or an
+ * invalid payload (`validate`), never on 400-style client errors.
+ * `makeInit` is called per attempt so bodies (incl. FormData) are rebuilt.
+ */
+async function sarvamFetch(
+  service: string,
+  path: string,
+  makeInit: (key: string) => RequestInit,
+  opts: { timeoutMs?: number; validate?: (res: Response) => Promise<boolean> } = {},
+): Promise<Response> {
+  const keys = orderedKeys();
+  if (!keys.length) throw new SarvamUpstreamError(503, 'not configured');
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  let lastError: Error = new SarvamUpstreamError(503);
+  for (const { slot, key } of keys) {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout(`https://api.sarvam.ai${path}`, makeInit(key), timeoutMs);
+    } catch (e: any) {
+      const category = e?.name === 'AbortError' ? 'timeout' : 'network';
+      console.warn(`[Sarvam] ${slot} request failed: ${category} service=${service}`);
+      lastError = e instanceof Error ? e : new SarvamUpstreamError(503);
+      if (slot !== keys[keys.length - 1].slot) console.warn('[Sarvam] Switching to SECONDARY key');
+      continue;
+    }
+    if (res.ok) {
+      if (opts.validate && !(await opts.validate(res.clone()))) {
+        console.warn(`[Sarvam] ${slot} request failed: invalid_payload service=${service}`);
+        lastError = new SarvamUpstreamError(502);
+        if (slot !== keys[keys.length - 1].slot) console.warn('[Sarvam] Switching to SECONDARY key');
+        continue;
+      }
+      cooldownUntil.delete(slot);
+      console.log(`[Sarvam] ${slot} request successful service=${service} status=${res.status}`);
+      return res;
+    }
+    const bodyText = res.status === 403 ? await res.text().catch(() => '') : '';
+    const retryable = isRetryableStatus(res.status, bodyText);
+    console.warn(`[Sarvam] ${slot} request failed: HTTP ${res.status} service=${service} retryable=${retryable}`);
+    if (res.status === 429 || res.status === 401) cooldownUntil.set(slot, Date.now() + COOLDOWN_MS);
+    lastError = new SarvamUpstreamError(res.status);
+    if (!retryable) return res; // caller surfaces its existing upstream error; key 2 cannot fix a bad request
+    if (slot !== keys[keys.length - 1].slot) console.warn('[Sarvam] Switching to SECONDARY key');
+  }
+  throw lastError;
+}
+
+const jsonInit = (key: string, body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
 
 /** Bulbul v4 Flash: one short unit per call. Returns base64 WAV (no word timestamps → sentence highlight). */
 export async function sarvamTts(text: string, voicePreset: string, lang: string): Promise<string> {
   const v = voiceById(voicePreset);
-  const r = await fetch('https://api.sarvam.ai/text-to-speech', {
-    method: 'POST', headers: H(),
-    body: JSON.stringify({
-      inputs: [text], target_language_code: LANG_ORDER.includes(lang as never) ? lang : 'en-IN',
-      speaker: v.speaker, pitch: v.pitch, temperature: v.temperature,
-      model: 'bulbul:v4-flash', enable_preprocessing: true,
-    }),
+  const body = {
+    inputs: [text], target_language_code: LANG_ORDER.includes(lang as never) ? lang : 'en-IN',
+    speaker: v.speaker, pitch: v.pitch, temperature: v.temperature,
+    model: 'bulbul:v4-flash', enable_preprocessing: true,
+  };
+  const r = await sarvamFetch('tts', '/text-to-speech', key => jsonInit(key, body), {
+    validate: async res => !!(await res.json().catch(() => null))?.audios?.[0],
   });
   if (!r.ok) throw new Error('upstream');
   const data: any = await r.json();
@@ -40,10 +152,7 @@ sourceIndex is the 0-based index of the passage sentence that supports the quest
 Passage sentences (indexed):\n${sentences.map((s, i) => `[${i}] ${s}`).join('\n')}`;
   for (let attempt = 0; attempt < 2; attempt++) { // retry once on bad output (plan §12)
     try {
-      const r = await fetch('https://api.sarvam.ai/v1/chat/completions', {
-        method: 'POST', headers: H(),
-        body: JSON.stringify({ model: 'sarvam-105b', messages: [{ role: 'user', content: prompt }], response_format: { type: 'json_object' } }),
-      });
+      const r = await sarvamFetch('recall', '/v1/chat/completions', key => jsonInit(key, { model: 'sarvam-105b', messages: [{ role: 'user', content: prompt }], response_format: { type: 'json_object' } }));
       if (!r.ok) throw new Error('upstream');
       const data: any = await r.json();
       const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
@@ -69,14 +178,18 @@ Passage sentences (indexed):\n${sentences.map((s, i) => `[${i}] ${s}`).join('\n'
  * surface is `/doc-ai/v1/job/parse` → `/doc-ai/v1/job/<id>/status` → download-url.
  */
 export async function ocrSubmit(imageBase64: string, mime: string, language = 'en-IN'): Promise<string> {
-  const form = new FormData();
   const bytes = Buffer.from(imageBase64, 'base64');
   const isJpeg = /jpe?g/i.test(mime || '');
-  form.append('file', new Blob([bytes], { type: isJpeg ? 'image/jpeg' : 'image/png' }), isJpeg ? 'page.jpg' : 'page.png');
-  form.append('language', language === 'hi-IN' ? 'hi-IN' : 'en-IN');
-  form.append('output_format', 'md');
-  const r = await fetch('https://api.sarvam.ai/doc-ai/v1/job/parse', {
-    method: 'POST', headers: { 'api-subscription-key': KEY() }, body: form,
+  const makeInit = (key: string): RequestInit => {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: isJpeg ? 'image/jpeg' : 'image/png' }), isJpeg ? 'page.jpg' : 'page.png');
+    form.append('language', LANG_ORDER.includes(language as never) ? language : 'en-IN');
+    form.append('output_format', 'md');
+    return { method: 'POST', headers: { 'api-subscription-key': key }, body: form };
+  };
+  const r = await sarvamFetch('ocr', '/doc-ai/v1/job/parse', makeInit, {
+    timeoutMs: 60_000,
+    validate: async res => !!(await res.json().catch(() => null))?.job_id,
   });
   if (!r.ok) throw new Error('upstream');
   const d: any = await r.json().catch(() => ({}));
@@ -86,15 +199,16 @@ export async function ocrSubmit(imageBase64: string, mime: string, language = 'e
 }
 
 export async function ocrStatus(jobId: string): Promise<{ status: string; text?: string }> {
-  const r = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${jobId}/status`, { headers: H() });
+  const getInit = (key: string): RequestInit => ({ headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' } });
+  const r = await sarvamFetch('ocr-status', `/doc-ai/v1/job/${jobId}/status`, getInit);
   if (!r.ok) throw new Error('upstream');
   const d: any = await r.json();
   let status = String(d.status || d.job_status || '').toLowerCase();
   if (status === 'rejected') status = 'failed';
   let text: string | undefined;
   if (status === 'completed' || status === 'partially_completed') {
-    const dlRes = await fetch(`https://api.sarvam.ai/doc-ai/v1/job/${jobId}/download-url`, { headers: H() });
-    if (dlRes.ok) {
+    const dlRes = await sarvamFetch('ocr-download', `/doc-ai/v1/job/${jobId}/download-url`, getInit).catch(() => null);
+    if (dlRes?.ok) {
       const dl: any = await dlRes.json().catch(() => ({}));
       if (dl.url) {
         const zipRes = await fetch(dl.url);
