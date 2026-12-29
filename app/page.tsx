@@ -873,24 +873,31 @@ export default function Page() {
 
   const show = (v: View) => { if (v !== 'reader' && v !== 'home') stop(); setView(v); setNavOpen(false); syncHash(v, undefined, true); };
 
-  const previewVoice = (vId: string, select = true) => {
+  const previewVoice = async (vId: string, select = true) => {
     if (!unlocked(vId)) { showToast(`Locked — ${voiceById(vId).short}: ${unlockLabel(vId)}.`); return; }
     // FUNC-015: stop book playback first — cancelling its utterance would
     // otherwise fire onEnd and skip ahead to the next sentence.
     if (handleRef.current) { handleRef.current.stop(); handleRef.current = null; setPlaying(false); setPreparing(false); }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
     if (select) persistPrefs({ ...prefs, voice: vId, sampleNarrator: voiceById(vId).gender });
     const v = voiceById(vId);
-    if ('speechSynthesis' in window) {
-      speechSynthesis.cancel();
-      setPreviewingId(vId);
-      const u = new SpeechSynthesisUtterance('Hello! I would love to read with you today.');
-      const bv = pickBrowserVoice(v, prefs.language);
-      if (bv) u.voice = bv;
-      u.lang = bv?.lang || prefs.language;
-      u.pitch = browserPitch(v); u.rate = v.rate * (prefs.speed || 1); u.volume = prefs.volume ?? 1;
-      u.onend = () => setPreviewingId(cur => (cur === vId ? null : cur));
-      u.onerror = () => setPreviewingId(cur => (cur === vId ? null : cur));
-      speechSynthesis.speak(u);
+    const lang = prefsRef.current.language;
+    const sentence = sampleBook(lang).chapters[0].sentences[0].text;
+    const clearPreview = () => setPreviewingId(cur => (cur === vId ? null : cur));
+    setPreviewingId(vId);
+    try {
+      // Preview = the exact Sakura/Arthur sample narrator clip for this language
+      // (same voice as sample playback and, server-side, library playback).
+      const blob = await fetchSampleAudio(lang, v.gender, 0).catch(() => null)
+        || (await fetchTts(userIdRef.current, sentence, v, lang, prefsRef.current.demo).catch(() => null))?.blob
+        || null;
+      handleRef.current = speakSentence({
+        blob, text: sentence, voice: v, speed: prefsRef.current.speed, lang,
+        onEnd: clearPreview,
+        onError: clearPreview,
+      });
+    } catch {
+      clearPreview();
     }
   };
 

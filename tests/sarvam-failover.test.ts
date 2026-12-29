@@ -126,6 +126,19 @@ describe('dual-key failover (mocked)', () => {
     expect(qs[0].answer).toBe('b');
     expect(calls).toHaveLength(2);
   });
+  it('16. canonical Sakura/Arthur speakers per language (sample = library = preview)', async () => {
+    setKeys('PRIMARYKEY', undefined);
+    const bodies: any[] = [];
+    installFetch((_u, init) => { bodies.push(JSON.parse(init.body)); return ttsOk('QQ=='); });
+    await sarvamTts('வணக்கம் உலகம்.', 'sakura', 'ta-IN');
+    await sarvamTts('வணக்கம் உலகம்.', 'arthur', 'ta-IN');
+    await sarvamTts('Hello world.', 'sakura', 'en-IN');
+    expect(bodies[0].speaker).toBe('ishita'); expect(bodies[0].model).toBe('bulbul:v3');
+    expect(bodies[1].speaker).toBe('shubh'); expect(bodies[1].model).toBe('bulbul:v3');
+    expect(bodies[2].speaker).toBe('sanchita_en_companion'); expect(bodies[2].model).toBe('bulbul:v4-flash');
+    expect(bodies[2].pitch).toBeDefined();
+    expect(bodies[0].pitch).toBeUndefined();
+  });
   it('15. 403 generic does NOT fall back; key-specific 403 does', async () => {
     setKeys('PRIMARYKEY', 'SECONDARYKEY');
     installFetch(() => mockRes(403, { error: 'forbidden for this resource path' }));

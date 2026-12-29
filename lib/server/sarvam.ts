@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { LANG_ORDER } from '../sample-texts';
+import { LANG_ORDER, SAMPLE_NARRATORS } from '../sample-texts';
 import { voiceById } from '../voices';
 
 // Server-only Sarvam client with dual-key failover. Keys never leave the server,
@@ -121,11 +121,16 @@ const jsonInit = (key: string, body: unknown): RequestInit => ({
 /** Bulbul v4 Flash: one short unit per call. Returns base64 WAV (no word timestamps → sentence highlight). */
 export async function sarvamTts(text: string, voicePreset: string, lang: string): Promise<string> {
   const v = voiceById(voicePreset);
-  const body = {
-    inputs: [text], target_language_code: LANG_ORDER.includes(lang as never) ? lang : 'en-IN',
-    speaker: v.speaker, pitch: v.pitch, temperature: v.temperature,
-    model: 'bulbul:v4-flash', enable_preprocessing: true,
+  const langCode = LANG_ORDER.includes(lang as never) ? lang : 'en-IN';
+  // Canonical Sakura/Arthur voices: the exact narrators used for the sample
+  // chapter in this language (SAMPLE_NARRATORS) — same speaker+model for
+  // previews, the sample, and every library book, in every language.
+  const narrator = SAMPLE_NARRATORS[langCode as keyof typeof SAMPLE_NARRATORS][v.gender];
+  const body: Record<string, unknown> = {
+    inputs: [text], target_language_code: langCode,
+    speaker: narrator.speaker, model: narrator.model, enable_preprocessing: true,
   };
+  if (narrator.model === 'bulbul:v4-flash') { body.pitch = v.pitch; body.temperature = v.temperature; }
   const r = await sarvamFetch('tts', '/text-to-speech', key => jsonInit(key, body), {
     validate: async res => !!(await res.json().catch(() => null))?.audios?.[0],
   });
