@@ -27,9 +27,9 @@ Built for the **Sarvam Year-End Hackathon** · Resolution 01: *Read more books a
 
 ## Demo
 
-![Read My Book demo — play the demo video](https://github.com/RameezHiro/Read-My-Book/releases/download/demo-video/read-my-book-demo-launch-video-enhanced.mp4)
+<a href="https://github.com/RameezHiro/Read-My-Book/releases/download/demo-video/read-my-book-demo-launch-video-enhanced.mp4"><img src="docs/screenshots/home-desktop.png" alt="Read My Book demo — click to play the video" width="720" /></a>
 
-▶️ **[Watch or download the demo video](https://github.com/RameezHiro/Read-My-Book/releases/download/demo-video/read-my-book-demo-launch-video-enhanced.mp4)** (2 min 08 s) — or open [the live app](https://read-my-book-plum.vercel.app/) and press play on the sample chapter; no account needed.
+▶️ **[Watch the demo video](https://github.com/RameezHiro/Read-My-Book/releases/download/demo-video/read-my-book-demo-launch-video-enhanced.mp4)** (2 min 08 s) — or open [the live app](https://read-my-book-plum.vercel.app/) and press play on the sample chapter; no account needed.
 
 ## Overview
 
