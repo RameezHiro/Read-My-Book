@@ -283,6 +283,16 @@ export async function fileToBook(file: File, userId: string, onP: (p: Progress) 
   else throw new ExtractError('unsupported');
   checkAbort(signal);
   if (!text.trim() && !(pendingPages?.length)) throw new ExtractError('no-text');
+  // Title from the text itself: a standalone first line (followed by a blank
+  // line) beats a meaningless file name like "hi.txt".
+  if (format === 'txt') {
+    const lines = text.split(/\r?\n/);
+    const first = (lines[0] || '').trim();
+    if (first.length >= 2 && first.length <= 80 && !(lines[1] || '').trim() && !/^(chapter|part|अध्याय)\b/i.test(first) && !/[.!?।]$/.test(first)) {
+      base.title = first;
+      text = lines.slice(1).join('\n');
+    }
+  }
   onP({ stage: 'Finding chapters', ratio: 0.97 });
   checkAbort(signal);
   // F-04: structured chapters from outline/headings/spine win over text heuristics.

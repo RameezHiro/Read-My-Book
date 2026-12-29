@@ -62,7 +62,7 @@ Parse API shape (submit → poll → download ZIP → extract `.md`):
 | bn-IN | PASS overlap 0.13 | "রামায়ণ {সংস্কৃত: रामायण…" |
 | gu-IN | PASS overlap 0.21 | "રામાયણ એ ભારતીય સંસ્કૃતનો…" |
 | pa-IN | PASS overlap 0.26 | "ਮਹਾਂਭਾਰਤ (ਸੰਸਕ੍ਰਤਿ: Mahābhārata…" |
-| od-IN | **BLOCKED** | No Odia font could be downloaded in this environment (Google Fonts repo has no `notosansodia` path; css2 API returned “family not found”), so no valid Odia page image could be rendered. OCR itself is language-parameterized (`od-IN`) and the same code path passed for 10 languages. |
+| od-IN | PASS (completed) | "ରାମାୟଣ ବାଲ୍‌ମୀକ ପରଣୀତ ରାମଚରତି…" — initially blocked on a missing Odia font; resolved by fetching Noto Sans Oriya (legacy family name) from Google Fonts CSS API, rendering the page, and re-running (1 page). |
 | ml-IN | PASS overlap 0.12 | "ഭാരതത്തിന്റ സംഭാവനയായ…" |
 | kn-IN | PASS overlap 0.13 | "ಮಹಾಭಾರತ ಮತ್‌ತು ರಾಮಾಯಣ…" |
 | ta-IN | PASS overlap 0.11 | "திருக்கறள் (Tirukkural)…" |
@@ -99,22 +99,34 @@ confirm genuine native-script OCR output.
    Play→Pause→Play. (Initial harness failures for rename/settings were test-script
    bugs — invalid `Control+a` key name and a wrong Back-history expectation — not app defects.)
 
+## Follow-up fixes (same day)
+
+- **Odia OCR:** PASS after obtaining Noto Sans Oriya — see table above.
+- **Book title from text:** TXT uploads now take a standalone first line as the title (verified: `hi.txt` → “रामायण”). Fixed in `lib/extract/extract.ts`.
+- **Sign-out robustness:** local identity now clears even if the server logout call fails.
+- **Spacebar after voice/speed change:** selects blur on change so Space pause/resume works immediately (verified 14/14 browser suite).
+
+## Signed-in E2E (disposable test user, deleted after run) — 9/9 PASS
+
+A temporary Supabase user was created via the Admin API, a password-grant session was
+injected into the local app, and the user was deleted afterwards (cleanup HTTP 200):
+
+- Navbar single profile button shows the account; menu shows name, email, My Profile, Settings, Sign Out.
+- Settings shows the connected account card with the user’s email.
+- Uploaded Hindi book title taken from text; in-app paid TTS returned HTTP 200 for the signed-in user (2 tiny sentences).
+- Sign Out via profile menu (custom confirm) returns the navbar to the guest state.
+
 ## Not tested / blocked (with reasons)
 
-- **Google sign-in completion, signed-in Settings account card, sign-out** — cannot be
-  automated without real Google credentials in the test browser. Guest states, OAuth
-  redirect parameters (`redirect_to`, PKCE `s256`, correct `/auth/v1/authorize`), and
-  the callback exchange were verified separately; the owner confirmed sign-in manually.
-- **In-app paid TTS under a signed-in session** — verified piecewise instead:
-  direct Sarvam calls (above), local guest-mode `/api/tts` HTTP 200 with audio, and
-  Static sample playback. Production intentionally has no Sarvam key (local-only testing).
-- **Odia OCR** — blocked by missing Odia font for rendering a test page (above); API path itself is shared with the 10 passing languages.
+- **Completing Google OAuth itself in automation** — needs real Google credentials; the
+  PKCE redirect parameters, callback exchange, and session restore were verified
+  separately, and the owner confirmed Google sign-in manually.
 - **Physical devices** — iPhone Safari autoplay, Android Chrome speech, lock-screen and
   network-loss playback were not available in this environment.
 - **Subjective pronunciation quality** — verified by STT round-trip (language + transcript
   match), not by human listening for every book/language clip.
+- **Production paid voices** — intentionally not enabled (key is local-only per owner instruction); local signed-in TTS verified above.
 
 ## Minor observations (non-blocking)
 
-- Uploaded book title defaults to the file name (e.g. `hi`), not the work’s title inside the text.
 - OCR overlap metric in this log is conservative (see note above); extracted text is correct.

@@ -186,7 +186,9 @@ export default function Page() {
   }, [profileOpen]);
 
   const signOutAccount = async () => {
-    await browserSupabase()?.auth.signOut();
+    // Always clear local identity even if the server logout call fails —
+    // a stuck authenticated UI after a failed network call is a dead end.
+    try { await browserSupabase()?.auth.signOut(); } catch {}
     userIdRef.current = 'guest'; setUserId('guest'); setAuthIdentityState(null);
     loadUserLocal('guest'); void refreshBooks('guest');
     showToast('Signed out. Books stay on this device.');
