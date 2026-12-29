@@ -1,3 +1,7 @@
+
+
+
+
 <div align="center">
 
 <img src="public/logo.png" alt="Read My Book logo" width="120" />
@@ -27,7 +31,11 @@ Built for the **Sarvam Year-End Hackathon** · Resolution 01: *Read more books a
 
 ## Demo
 
-<a href="https://github.com/RameezHiro/Read-My-Book/releases/download/demo-video/read-my-book-demo-launch-video-enhanced.mp4"><img src="docs/screenshots/home-desktop.png" alt="Read My Book demo — click to play the video" width="720" /></a>
+
+
+https://github.com/user-attachments/assets/a6b6ac76-e90c-4e3e-a2ba-5f7214e4eff5
+
+
 
 ▶️ **[Watch the demo video](https://github.com/RameezHiro/Read-My-Book/releases/download/demo-video/read-my-book-demo-launch-video-enhanced.mp4)** (2 min 08 s) — or open [the live app](https://read-my-book-plum.vercel.app/) and press play on the sample chapter; no account needed.
 
